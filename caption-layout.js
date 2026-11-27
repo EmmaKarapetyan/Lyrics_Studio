@@ -2,6 +2,10 @@
 export const FONT_FAMILIES = {
   sans: '"Studio Sans", "Studio Armenian", sans-serif',
   serif: '"Studio Serif", "Studio Armenian Serif", serif',
+  mardoto: '"Studio Mardoto", "Studio Armenian", sans-serif',
+  armenianMono: '"Studio Armenian Mono", "Studio Armenian", monospace',
+  handjet: '"Studio Handjet", "Studio Armenian", sans-serif',
+  typewriter: '"Studio Typewriter", "Studio Armenian", monospace',
   montserrat: '"Studio Montserrat", "Studio Armenian", sans-serif',
   oswald: '"Studio Oswald", "Studio Armenian", sans-serif',
   mono: '"Studio Mono", "Studio Armenian", monospace',
@@ -9,7 +13,9 @@ export const FONT_FAMILIES = {
   playfair: '"Studio Playfair", "Studio Armenian Serif", serif',
   script: '"Studio Script", "Studio Armenian Serif", cursive'
 };
-export const FONT_NAMES = { sans: "Noto Sans", serif: "Noto Serif", montserrat: "Montserrat", oswald: "Oswald", mono: "Roboto Mono", comfortaa: "Comfortaa", playfair: "Playfair Display", script: "Dancing Script" };
+export const FONT_NAMES = { mardoto: "Mardoto — modern", sans: "Noto Sans", serif: "Noto Serif", armenianMono: "DejaVu Mono — monospaced", typewriter: "TT2020 — vintage typewriter", handjet: "Handjet — dotted display", montserrat: "Montserrat", oswald: "Oswald", mono: "Roboto Mono", comfortaa: "Comfortaa", playfair: "Playfair Display", script: "Dancing Script" };
+export const ARMENIAN_FONT_IDS = ["mardoto", "sans", "serif", "armenianMono", "typewriter", "handjet"];
+export const FONT_NOTES = { mardoto: "Regular, bold, black and italic faces.", armenianMono: "Regular and bold faces; other weights use the closest available face.", typewriter: "Original regular typewriter face; bold and italic use browser synthesis.", handjet: "Dotted display lettering with variable weight. Best at larger sizes." };
 export const positionOf = (cue, style) => ({ x: cue.x ?? style.x, y: cue.y ?? style.y });
 export const fontOf = (cue, style) => FONT_FAMILIES[cue.font ?? style.font] || FONT_FAMILIES.sans;
 export const fontSpec = (cue, style, size) => `${(cue.italic ?? style.italic) ? "italic " : ""}${cue.weight ?? style.weight ?? 800} ${size}px ${fontOf(cue, style)}`;

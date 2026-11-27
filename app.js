@@ -9,7 +9,7 @@ import { encodeFrames } from "./frame-encoder.js";
 // - video export: frames and captions share explicit timestamps through WebCodecs;
 //   FFmpeg compiled to WebAssembly adds the original audio and writes the MP4
 
-import { captionLayouts, assignLanes, overlaps, laneConflicts, resolveLanes, positionOf, fontOf, fontSpec, FONT_FAMILIES, FONT_NAMES } from "./caption-layout.js";
+import { captionLayouts, assignLanes, overlaps, laneConflicts, resolveLanes, positionOf, fontOf, fontSpec, FONT_FAMILIES, FONT_NAMES, ARMENIAN_FONT_IDS, FONT_NOTES } from "./caption-layout.js";
 import { tokenizeLines, ctcAlign, lineConfidence } from "./align.js";
 
 const STORAGE_KEY = sessionKey(location.pathname);
@@ -594,6 +594,11 @@ function updateStyleFeedback() {
       ? `Saved size ${saved} px · currently fitted to ${rendered.toFixed(1)} px. Saved size is kept.`
       : `Saved size ${saved} px${rendered === undefined ? " · no active caption at this time" : ""}.`;
   }
+  $("fontAvailabilityHint").textContent = FONT_NOTES[style.font] || "";
+  const overrides = blocks.filter(cue => cue.font !== undefined).length;
+  $("fontOverrideNotice").textContent = `${overrides} line${overrides === 1 ? " keeps its" : "s keep their"} own font. Apply font to all lines to replace those overrides.`;
+  $("fontOverrideNotice").classList.toggle("hidden", overrides === 0);
+  $("armenianFontSampleList").querySelectorAll("[data-font]").forEach(button => button.setAttribute("aria-pressed", String(button.dataset.font === style.font)));
   const swatch = $("styleSwatch");
   Object.assign(swatch.style, { font: fontSpec({}, style, Math.min(32, style.size)), color: style.color, webkitTextStroke: `${Math.min(2, style.outlineWidth)}px ${style.outline}`, paintOrder: "stroke fill" });
 }
@@ -1724,7 +1729,22 @@ $("cancelExport").onclick = () => {
 
 // Global defaults are saved and undoable. Position, font and size preserve cue overrides;
 // the explicit Apply default size to all lines action replaces custom sizes.
-function fontOptions() { return Object.entries(FONT_NAMES).map(([id, name]) => `<option value="${id}">${name}</option>`).join(""); }
+function fontOptions() {
+  const option = id => `<option value="${id}">${FONT_NAMES[id]}</option>`;
+  return `<optgroup label="Armenian — native letterforms">${ARMENIAN_FONT_IDS.map(option).join("")}</optgroup><optgroup label="Latin fonts — shared Armenian fallback">${Object.keys(FONT_NAMES).filter(id => !ARMENIAN_FONT_IDS.includes(id)).map(option).join("")}</optgroup>`;
+}
+$("armenianFontSamples").addEventListener("toggle", () => {
+  if (!$("armenianFontSamples").open || $("armenianFontSampleList").childElementCount) return;
+  for (const id of ARMENIAN_FONT_IDS) {
+    const button = document.createElement("button"), title = document.createElement("strong"), sample = document.createElement("span");
+    button.type = "button"; button.className = "font-choice"; button.dataset.font = id;
+    button.setAttribute("aria-pressed", String(style.font === id));
+    title.textContent = FONT_NAMES[id]; sample.textContent = "Հայերեն տեքստ · AaBb";
+    sample.style.font = fontSpec({ font: id, weight: 400, italic: false }, style, 28);
+    button.append(title, sample); $("armenianFontSampleList").appendChild(button);
+    button.onclick = () => { $("styleFont").value = id; setStyle({ font: id }, button); styleEditTarget = null; };
+  }
+});
 $("styleFont").innerHTML = fontOptions();
 const STYLE_LIMITS = { weight: [400, 800], x: [5, 95], y: [5, 95], size: [12, 120], outlineWidth: [0, 12], boxOpacity: [0, 1] };
 
@@ -1754,6 +1774,7 @@ function setStyle(changes, target) {
   bindBoundedNumber(input, { min, max, get: () => style[key], apply: value => setStyle({ [key]: value }, input), digits: ["x", "y"].includes(key) ? 1 : 0 });
   input.addEventListener("wheel", () => { if (document.activeElement === input) input.blur(); }, { passive: true });
 });
+$("applyFontAll").onclick = () => { pushUndo(); [...blocks, ...manualDraft].forEach(cue => delete cue.font); renderPreview(); renderInspector(); refreshFonts(); status("Every line now uses the selected global font. Undo restores individual fonts."); };
 $("applyWeightAll").onclick = e => { styleEditTarget = null; setStyle({ weight: style.weight }, e.currentTarget); styleEditTarget = null; status(`Every line now uses weight ${style.weight}. Undo restores individual weights.`); };
 $("applySizeAll").onclick = () => { pushUndo(); blocks.forEach(b => delete b.size); renderPreview(); renderInspector(); status(`All lines now inherit the default size ${style.size}. Undo restores custom sizes.`); };
 $("centerGlobalPosition").onclick = e => { setStyle({ x: 50, y: 50 }, e.currentTarget); syncStyleInputs(); };

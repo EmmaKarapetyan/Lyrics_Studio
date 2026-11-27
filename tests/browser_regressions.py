@@ -304,10 +304,10 @@ def main():
             layouts.slice(i+1).forEach(b=>assert(Math.abs(a.y-b.y)>=(a.boxHeight+b.boxHeight)/2,'dense captions overprint'));});
           assert(JSON.stringify(cues)===before,'dense layout changed saved style');
         ''')
-        test('eight font families, Armenian fallback, weight/italic and cue overrides', '''
+        test('font families, native Armenian, weight/italic and cue overrides', '''
           qa.reset([{text:'Hello Հայերեն',start:0,end:12},{text:'Override',start:0,end:12,font:'serif',weight:600,italic:false}]);
           const video=document.getElementById('video');video.currentTime=1;await qa.waitForMedia(video,'seeked',()=>!video.seeking);qa.renderPreview();
-          const select=document.getElementById('styleFont');assert(select.options.length===8,'font families missing');
+          const select=document.getElementById('styleFont');assert(select.options.length===12,'font families missing');
           for(const option of select.options){select.value=option.value;select.dispatchEvent(new Event('change',{bubbles:true}));await qa.waitForFonts();
             assert(qa.state().style.font===option.value,'font choice did not apply');}
           const weight=document.getElementById('styleWeight');weight.value=400;weight.dispatchEvent(new Event('change',{bubbles:true}));
@@ -481,6 +481,38 @@ def main():
           const restored=sample();for(const a of inline){const b=restored.find(n=>n.id===a.id);assert(a.text===b.text&&Math.abs(a.font-b.font)<.001,'leaving fullscreen changed typography');}
           assert(JSON.stringify(qa.state().blocks)===JSON.stringify(original.blocks)&&qa.state().style.size===40,'fullscreen changed saved sizes');
         ''')
+        test('Player controls keep mute width and give the seek bar its own space', '''
+          const shell=document.getElementById('previewShell');shell.scrollIntoView({block:'center'});
+          const button=document.getElementById('previewMute'),volume=document.getElementById('previewVolume'),seek=document.getElementById('previewSeek');
+          volume.value=74;volume.dispatchEvent(new Event('input',{bubbles:true}));
+          const before={mute:button.getBoundingClientRect(),seek:seek.getBoundingClientRect(),volume:volume.getBoundingClientRect(),fullscreen:document.getElementById('fullscreen').getBoundingClientRect()};
+          button.click();const muted=button.getBoundingClientRect();button.click();const restored=button.getBoundingClientRect();
+          assert(before.mute.width===muted.width&&muted.width===restored.width,'mute/unmute button resizes');
+          assert(seek.getBoundingClientRect().width===before.seek.width&&volume.getBoundingClientRect().x===before.volume.x,'mute toggling moves player controls');
+          assert(before.fullscreen.top>=before.volume.bottom,'fullscreen is not below volume');
+          assert(seek.getBoundingClientRect().width>=160,'seek bar lost its usable width');
+          const toolbar=document.querySelector('.preview-transport').getBoundingClientRect();assert(toolbar.right<=window.innerWidth&&toolbar.left>=0,'toolbar overflows');
+        ''')
+        test('Native Armenian fonts have distinct rendered glyphs and selectable samples', '''
+          qa.reset([{text:'Հայերեն տեքստ',start:0,end:12,font:'script',weight:600,x:25,size:48}]);qa.setActiveTab('style');
+          const {ARMENIAN_FONT_IDS,FONT_FAMILIES,fontSpec}=await import('/caption-layout.js');
+          assert(ARMENIAN_FONT_IDS.length===6,'native Armenian choices missing');
+          const select=document.getElementById('styleFont');assert(select.querySelector('optgroup').label.includes('Armenian'),'Armenian fonts are not first');
+          assert(select.querySelectorAll('optgroup')[1].label.includes('fallback'),'Latin fallback is not labeled');
+          await Promise.all(ARMENIAN_FONT_IDS.map(id=>document.fonts.load(fontSpec({font:id,weight:400,italic:false},qa.state().style,64),'Հայերեն տեքստ')));
+          const canvas=document.createElement('canvas');canvas.width=1100;canvas.height=150;const ctx=canvas.getContext('2d'),hashes=[];
+          for(const id of ARMENIAN_FONT_IDS){ctx.clearRect(0,0,1100,150);ctx.font=fontSpec({font:id,weight:400,italic:false},qa.state().style,64);ctx.fillStyle='#fff';ctx.fillText('Հայերեն տեքստ',10,100);
+            const pixels=ctx.getImageData(0,0,1100,150).data;let hash=2166136261;for(let i=3;i<pixels.length;i+=4){hash=Math.imul(hash^pixels[i],16777619)>>>0;}hashes.push(hash);}
+          assert(new Set(hashes).size===ARMENIAN_FONT_IDS.length,'Armenian fonts render as shared fallback glyphs');
+          document.getElementById('armenianFontSamples').open=true;await new Promise(r=>setTimeout(r,30));
+          const samples=document.querySelectorAll('#armenianFontSampleList [data-font]');assert(samples.length===6,'font comparison samples missing');
+          document.querySelector('#armenianFontSampleList [data-font="handjet"]').click();await qa.waitForFonts();
+          assert(qa.state().style.font==='handjet'&&document.getElementById('styleFont').value==='handjet','sample selection does not apply font');
+          assert(qa.state().blocks[0].font==='script'&&!document.getElementById('fontOverrideNotice').classList.contains('hidden'),'custom font warning missing');
+          document.getElementById('applyFontAll').click();await qa.waitForFonts();assert(qa.state().blocks[0].font===undefined&&qa.state().blocks[0].weight===600&&qa.state().blocks[0].x===25&&qa.state().blocks[0].size===48,'apply font changed other style groups');
+          qa.undo();assert(qa.state().blocks[0].font==='script','apply font to all is not undoable');
+          const restored=qa.sanitizeBlocks(ARMENIAN_FONT_IDS.map(font=>({text:'Հայերեն',start:0,end:1,font})));assert(restored.every((cue,i)=>cue.font===ARMENIAN_FONT_IDS[i]),'new font IDs do not survive project import');
+        ''')
         test('LS-03 actual canvas recording retains opening and overlap captions', '''
           // Fixed synthetic VP8/Opus fixture: color changes and a beep, no user media.
           // Pinning encoded bytes avoids MediaRecorder startup/decoding flakiness in the test itself.
@@ -568,6 +600,21 @@ def main():
               assert(decoded.length>1000 && decoded.getChannelData(0).some(v=>Math.abs(v)>.01),'original audio missing');
             ''')
         if args.mp4:
+            test('Native Armenian font choices all appear in the encoded MP4', '''
+              const video=document.getElementById('video'),fonts=['mardoto','armenianMono','typewriter','handjet'];
+              qa.reset(fonts.map(font=>({text:'Հայերեն տեքստ',font,start:0,end:video.duration})),{style:{weight:600}});
+              const captured=qa.captureExport();await document.getElementById('exportVideo').onclick({preventDefault(){},stopPropagation(){}});
+              const result=captured.get();captured.restore();assert(result,'native Armenian font export failed');
+              await fetch('/armenian-fonts-export.mp4',{method:'POST',body:result.blob});
+              const output=document.createElement('video');output.muted=true;output.src=URL.createObjectURL(result.blob);await qa.waitForMedia(output,'loadeddata',()=>output.readyState>=2);
+              output.currentTime=.6;await qa.waitForMedia(output,'seeked',()=>!output.seeking);await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+              const canvas=document.createElement('canvas');canvas.width=320;canvas.height=180;const ctx=canvas.getContext('2d');ctx.drawImage(output,0,0);
+              const {captionLayouts}=await import('/caption-layout.js');const layouts=captionLayouts(ctx,qa.state().blocks,qa.state().style,320,180,180/qa.captionReferenceHeight());
+              for(const layout of layouts){const x=Math.max(0,Math.floor(layout.x-layout.boxWidth/2)),y=Math.max(0,Math.floor(layout.y-layout.boxHeight/2));const width=Math.min(320-x,Math.ceil(layout.boxWidth)+1),height=Math.min(180-y,Math.ceil(layout.boxHeight)+1);
+                const pixels=ctx.getImageData(x,y,width,height).data;let white=0;for(let i=0;i<pixels.length;i+=4)if(pixels[i]>180&&pixels[i+1]>180&&pixels[i+2]>180)white++;
+                assert(white>3,'missing native Armenian caption: '+layout.cue.font);}
+              URL.revokeObjectURL(output.src);output.remove();
+            ''')
             test('QAV2-01/02 MP4 tails, silent/long audio and odd portrait dimensions', '''
               const encoder=await qa.loadFFmpeg();
               await encoder.writeFile('qa-clock.webm',new Uint8Array(await window.qaFixture.arrayBuffer()));

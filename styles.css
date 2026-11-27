@@ -295,17 +295,39 @@ button:disabled {
 @font-face { font-family: "Studio Comfortaa"; src: url("fonts/Comfortaa.ttf") format("truetype"); font-weight: 300 700; font-display: swap; }
 @font-face { font-family: "Studio Playfair"; src: url("fonts/PlayfairDisplay.ttf") format("truetype"); font-weight: 400 900; font-display: swap; }
 @font-face { font-family: "Studio Script"; src: url("fonts/DancingScript.ttf") format("truetype"); font-weight: 400 700; font-display: swap; }
+@font-face { font-family: "Studio Mardoto"; src: url("fonts/Mardoto-Regular.ttf") format("truetype"); font-weight: 400; font-style: normal; font-display: swap; }
+@font-face { font-family: "Studio Mardoto"; src: url("fonts/Mardoto-Bold.ttf") format("truetype"); font-weight: 700; font-style: normal; font-display: swap; }
+@font-face { font-family: "Studio Mardoto"; src: url("fonts/Mardoto-Black.ttf") format("truetype"); font-weight: 900; font-style: normal; font-display: swap; }
+@font-face { font-family: "Studio Mardoto"; src: url("fonts/Mardoto-Italic.ttf") format("truetype"); font-weight: 400; font-style: italic; font-display: swap; }
+@font-face { font-family: "Studio Mardoto"; src: url("fonts/Mardoto-BoldItalic.ttf") format("truetype"); font-weight: 700; font-style: italic; font-display: swap; }
+@font-face { font-family: "Studio Mardoto"; src: url("fonts/Mardoto-BlackItalic.ttf") format("truetype"); font-weight: 900; font-style: italic; font-display: swap; }
+@font-face { font-family: "Studio Armenian Mono"; src: url("fonts/DejaVuSansMono.ttf") format("truetype"); font-weight: 400; font-style: normal; font-display: swap; }
+@font-face { font-family: "Studio Armenian Mono"; src: url("fonts/DejaVuSansMono-Bold.ttf") format("truetype"); font-weight: 700; font-style: normal; font-display: swap; }
+@font-face { font-family: "Studio Armenian Mono"; src: url("fonts/DejaVuSansMono-Oblique.ttf") format("truetype"); font-weight: 400; font-style: italic; font-display: swap; }
+@font-face { font-family: "Studio Armenian Mono"; src: url("fonts/DejaVuSansMono-BoldOblique.ttf") format("truetype"); font-weight: 700; font-style: italic; font-display: swap; }
+@font-face { font-family: "Studio Handjet"; src: url("fonts/Handjet.ttf") format("truetype"); font-weight: 100 900; font-display: swap; }
+@font-face { font-family: "Studio Typewriter"; src: url("fonts/TT2020StyleE-Regular.ttf") format("truetype"); font-weight: 400; font-display: swap; }
 .preview-shell { display: flex; flex-direction: column; background: #000; min-width: 0; }
 .preview-shell:fullscreen, .preview-shell.fullscreen-fallback { width: 100%; height: 100%; }
 .preview-shell.fullscreen-fallback { position: fixed; inset: 0; z-index: 9999; }
 .preview-shell:fullscreen .video-wrap, .preview-shell.fullscreen-fallback .video-wrap { flex: 1; min-height: 0; border: 0; border-radius: 0; }
 .preview-shell:fullscreen video, .preview-shell.fullscreen-fallback video { height: 100%; max-height: none; }
-.preview-transport { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 10px; background: #171b24; flex-shrink: 0; }
+.preview-transport { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 6px 14px; align-items: center; padding: 10px; background: #171b24; flex-shrink: 0; }
+.preview-scrub-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.preview-audio-row { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+.preview-secondary-row { grid-column: 2; display: flex; justify-content: flex-end; }
+.preview-scrub-row .timecode { white-space: nowrap; font-size: 11px; font-variant-numeric: tabular-nums; }
+#previewMute { box-sizing: border-box; width: 82px; min-width: 82px; max-width: 82px; flex: 0 0 82px; white-space: nowrap; padding-inline: 8px; }
+#previewPlay { width: 60px; min-width: 60px; flex-shrink: 0; }
 .preview-transport input[type=range] { flex: 1; min-width: 80px; }
 .preview-volume { display: flex; align-items: center; gap: 6px; font-size: 12px; color: #d9dce4; }
-.preview-transport #previewSeek { flex: 1 1 140px; }
+.preview-transport #previewSeek { flex: 1 1 0; width: 0; min-width: 60px; }
 .preview-transport #previewVolume { flex: 0 0 90px; width: 90px; min-width: 60px; }
 .preview-volume output { min-width: 4ch; text-align: right; font-variant-numeric: tabular-nums; }
+@media (max-width: 650px) {
+  .preview-transport { grid-template-columns: minmax(0,1fr); }
+  .preview-audio-row, .preview-secondary-row { grid-column: 1; }
+}
 .preview-message { padding: 10px 0; color: #ccd4e8; }
 .global-position-handle { position: absolute; transform: translate(-50%,-50%); z-index: 2; display: flex; justify-content: center; align-items: center; width: 28px; height: 28px; padding: 0; background: #12365b88; border: 1px solid #7cc4ff; border-radius: 50%; color: #c9e6ff; cursor: move; touch-action: none; }
 .global-position-handle span { font-size: 21px; line-height: 1; }
@@ -1282,3 +1304,10 @@ body.tapping .float-undo {
     bottom: 10px;
   }
 }
+
+.font-sample-list { display: grid; gap: 8px; margin-top: 10px; }
+.font-choice { display: grid; gap: 6px; text-align: left; background: #101721; border: 1px solid var(--line); color: #f4f5f7; padding: 10px; }
+.font-choice strong { font-size: 12px; color: #aebeff; }
+.font-choice span { overflow-wrap: anywhere; }
+.font-choice[aria-pressed=true] { border-color: #aebeff; background: #202d44; }
+.font-choice:focus-visible { outline: 2px solid #ffdc87; outline-offset: 2px; }

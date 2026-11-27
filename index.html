@@ -62,7 +62,11 @@
           <div class="panel-head"><span>Preview</span><span class="timecode" id="clock">00:00.00</span></div>
           <div class="stage"><div id="previewShell" class="preview-shell">
             <div class="video-wrap" id="videoWrap"><div class="empty-stage" id="emptyStage">Choose a video or song to start previewing</div><video id="video" disablepictureinpicture playsinline class="hidden"></video><div id="overlay" class="preview-layer"></div><button type="button" id="globalPositionHandle" class="global-position-handle hidden" aria-label="Global position. Drag or use arrow keys; Shift moves faster."><span>✥</span><small>Global position</small></button></div>
-            <div class="preview-transport" role="group" aria-label="Preview playback controls"><button type="button" class="primary" id="previewPlay">Play</button><input type="range" id="previewSeek" min="0" max="60" step="0.01" value="0" aria-label="Preview seek"><span id="previewTime" class="timecode">00:00.00 / 00:00.00</span><label class="preview-volume">Volume<input type="range" id="previewVolume" min="0" max="100" step="1" value="100" aria-label="Preview volume"><output id="previewVolumeValue" for="previewVolume">100%</output></label><button type="button" class="ghost" id="previewMute" aria-pressed="false">Mute</button><button type="button" class="ghost" id="fullscreen" aria-label="Toggle caption fullscreen">⛶ Fullscreen</button></div>
+            <div class="preview-transport" role="group" aria-label="Preview playback controls">
+              <div class="preview-scrub-row"><button type="button" class="primary" id="previewPlay">Play</button><input type="range" id="previewSeek" min="0" max="60" step="0.01" value="0" aria-label="Preview seek"><span id="previewTime" class="timecode">00:00.00 / 00:00.00</span></div>
+              <div class="preview-audio-row"><label class="preview-volume">Volume<input type="range" id="previewVolume" min="0" max="100" step="1" value="100" aria-label="Preview volume"><output id="previewVolumeValue" for="previewVolume">100%</output></label><button type="button" class="ghost" id="previewMute" aria-pressed="false">Mute</button></div>
+              <div class="preview-secondary-row"><button type="button" class="ghost" id="fullscreen" aria-label="Toggle caption fullscreen">⛶ Fullscreen</button></div>
+            </div>
           </div>
             <div class="stage-tools"><div class="row"><button type="button" class="ghost" id="prevBlock">◀ Previous</button><button type="button" class="ghost" id="nextBlock">Next ▶</button></div><div class="hint">Selected line: drag locally. Global style: use the blue position handle.</div></div>
             <div id="gapNotice" class="preview-message hidden" role="status">No active caption at this time. <button type="button" class="ghost" id="previewSelected">Preview selected line</button></div>
@@ -93,9 +97,12 @@
               <button type="button" class="ghost" id="centerGlobalPosition">Center global position</button>
               <h3 class="style-section-title">Typography</h3>
               <label>Global font<select id="styleFont"><option value="sans">Noto Sans (English / Armenian)</option><option value="serif">Noto Serif (English / Armenian)</option></select></label>
+              <div id="fontAvailabilityHint" class="hint"></div>
               <div class="editor-row"><label>Global weight (all lines)<select id="styleWeight"><option value="400">Regular</option><option value="600">Semibold</option><option value="800" selected>Extra bold</option></select></label><label class="style-check"><input id="styleItalic" type="checkbox"> Italic</label></div>
               <div class="hint">Global weight updates every line, including custom weights. You can set a local weight afterward.</div><button type="button" class="ghost" id="applyWeightAll">Apply current weight to all lines</button>
-              <div class="hint">All eight fonts use bundled Armenian glyphs. Decorative fonts use Noto Armenian as a fallback for Armenian text.</div>
+              <div class="hint">Choose from Armenian fonts with their own letterforms, including modern, monospaced, vintage and dotted styles. Latin-only fonts are listed separately.</div>
+              <div id="fontOverrideNotice" class="hint hidden"></div><button type="button" class="ghost" id="applyFontAll">Apply font to all lines</button>
+              <details class="more" id="armenianFontSamples"><summary>Compare Armenian fonts</summary><div class="hint">Samples use regular weight.</div><div id="armenianFontSampleList" class="font-sample-list"></div></details>
               <div id="styleSwatch" class="style-swatch" aria-label="Global font sample">AaBb · Հայերեն</div>
               <div class="editor-row"><label>Default size (12–120 px)<input id="styleSize" type="number" inputmode="numeric" min="12" max="120" step="1" value="36"></label><label>Text color<input id="styleColor" type="color" value="#ffffff"></label></div>
               <div class="hint">Default size affects inheriting lines. Custom sizes stay unchanged.</div><button type="button" class="ghost" id="applySizeAll">Apply default size to all lines</button>
