@@ -60,8 +60,12 @@
       <div class="left-stack">
         <section class="panel">
           <div class="panel-head"><span>Preview</span><span class="timecode" id="clock">00:00.00</span></div>
-          <div class="stage"><div class="video-wrap" id="videoWrap"><div class="empty-stage" id="emptyStage">Choose a video or song to start previewing</div><video id="video" controls controlslist="nofullscreen noremoteplayback" disablepictureinpicture playsinline class="hidden"></video><div id="overlay" class="preview-layer"></div><button type="button" class="ghost fullscreen-button" id="fullscreen" aria-label="Toggle caption fullscreen">⛶ Fullscreen</button></div>
-            <div class="stage-tools"><div class="row"><button type="button" class="ghost" id="prevBlock">◀ Previous</button><button type="button" class="ghost" id="nextBlock">Next ▶</button></div><div class="hint">Drag a caption to change the active position controls</div></div>
+          <div class="stage"><div id="previewShell" class="preview-shell">
+            <div class="video-wrap" id="videoWrap"><div class="empty-stage" id="emptyStage">Choose a video or song to start previewing</div><video id="video" disablepictureinpicture playsinline class="hidden"></video><div id="overlay" class="preview-layer"></div><button type="button" id="globalPositionHandle" class="global-position-handle hidden" aria-label="Global position. Drag or use arrow keys; Shift moves faster."><span>✥</span><small>Global position</small></button></div>
+            <div class="preview-transport" role="group" aria-label="Preview playback controls"><button type="button" class="primary" id="previewPlay">Play</button><input type="range" id="previewSeek" min="0" max="60" step="0.01" value="0" aria-label="Preview seek"><span id="previewTime" class="timecode">00:00.00 / 00:00.00</span><button type="button" class="ghost" id="previewMute" aria-pressed="false">Mute</button><button type="button" class="ghost" id="fullscreen" aria-label="Toggle caption fullscreen">⛶ Fullscreen</button></div>
+          </div>
+            <div class="stage-tools"><div class="row"><button type="button" class="ghost" id="prevBlock">◀ Previous</button><button type="button" class="ghost" id="nextBlock">Next ▶</button></div><div class="hint">Selected line: drag locally. Global style: use the blue position handle.</div></div>
+            <div id="gapNotice" class="preview-message hidden" role="status">No active caption at this time. <button type="button" class="ghost" id="previewSelected">Preview selected line</button></div>
             <div id="layoutNotice" class="hint hidden" role="status">Dense captions were reflowed and reduced to fit. Shorten text or reduce simultaneous lines for larger text. Saved sizes and positions are kept.</div>
           </div>
         </section>
@@ -69,41 +73,47 @@
       <div class="right-stack">
         <aside class="panel right-panel">
           <div class="panel-head tab-head">
-            <div class="tab-strip">
-              <button type="button" class="tab-button active" data-tab="selected">Selected line</button>
-              <button type="button" class="tab-button" data-tab="style">Global style</button>
-              <button type="button" class="tab-button" data-tab="edit">Edit lines</button>
-              <button type="button" class="tab-button" data-tab="list">All lines</button>
+            <div class="tab-strip" role="tablist" aria-label="Editing panels">
+              <button type="button" class="tab-button active" data-tab="selected" role="tab" id="tab-selected" aria-controls="inspector" aria-selected="true" tabindex="0">Selected line</button>
+              <button type="button" class="tab-button" data-tab="style" role="tab" id="tab-style" aria-controls="stylePanel" aria-selected="false" tabindex="-1">Global style</button>
+              <button type="button" class="tab-button" data-tab="edit" role="tab" id="tab-edit" aria-controls="editPanel" aria-selected="false" tabindex="-1">Edit lines</button>
+              <button type="button" class="tab-button" data-tab="list" role="tab" id="tab-list" aria-controls="listPanel" aria-selected="false" tabindex="-1">All lines</button>
             </div>
             <button type="button" class="ghost" id="addBlock">+ Add line</button>
           </div>
           <div class="panel-body tab-panel-body">
             <div id="timingNotice" class="edit-notice hidden" role="status"></div>
-            <div class="tab-content active" data-panel="selected" id="inspector"><div class="hint">Time your lyrics or select a line to edit it.</div></div>
-            <div class="tab-content" data-panel="style" id="stylePanel">
-              <div class="hint">Color, outline and box apply to every line. Global position and font apply to lines without their own overrides. Text size replaces individual sizes; set an individual size afterward in <b>Selected line</b>.</div>
-              <div class="editor-row"><label>Global X (%)<input id="styleX" type="range" min="5" max="95" step="0.1" value="50"></label><label>Global Y (%)<input id="styleY" type="range" min="5" max="95" step="0.1" value="86"></label></div>
+            <div class="tab-content active" data-panel="selected" role="tabpanel" aria-labelledby="tab-selected" id="inspector"><div class="hint">Time your lyrics or select a line to edit it.</div></div>
+            <div class="tab-content" data-panel="style" role="tabpanel" aria-labelledby="tab-style" id="stylePanel">
+              <h3 class="style-section-title">Position</h3>
+              <div class="hint">The blue handle moves the global anchor. Custom line positions stay in place.</div>
+              <div id="positionScopeNotice" class="scope-notice hidden"><span>This line uses a custom position. Dragging it here won’t change global X/Y.</span><button type="button" class="ghost" id="useSelectedGlobalPosition">Use global position for this line</button></div>
+              <div class="editor-row"><label>Global X (%)<input id="styleX" type="range" min="5" max="95" step="0.1" value="50"><input id="styleXNumber" type="number" min="5" max="95" step="0.1" value="50" aria-label="Global X percent"></label><label>Global Y (%)<input id="styleY" type="range" min="5" max="95" step="0.1" value="86"><input id="styleYNumber" type="number" min="5" max="95" step="0.1" value="86" aria-label="Global Y percent"></label></div>
               <output id="globalPositionReadout">X 50% · Y 86%</output>
+              <button type="button" class="ghost" id="centerGlobalPosition">Center global position</button>
+              <h3 class="style-section-title">Typography</h3>
               <label>Global font<select id="styleFont"><option value="sans">Noto Sans (English / Armenian)</option><option value="serif">Noto Serif (English / Armenian)</option></select></label>
               <div class="editor-row"><label>Global weight<select id="styleWeight"><option value="400">Regular</option><option value="600">Semibold</option><option value="800" selected>Extra bold</option></select></label><label class="style-check"><input id="styleItalic" type="checkbox"> Italic</label></div>
               <div class="hint">All eight fonts use bundled Armenian glyphs. Decorative fonts use Noto Armenian as a fallback for Armenian text.</div>
-              <div class="hint">New lines use global position and font. Existing overrides are kept. In this tab, dragging a caption moves the global position.</div>
-              <div class="editor-row"><label>Text size<input id="styleSize" type="number" inputmode="numeric" min="12" max="120" step="1" value="36"></label><label>Text color<input id="styleColor" type="color" value="#ffffff"></label></div>
+              <div id="styleSwatch" class="style-swatch" aria-label="Global font sample">AaBb · Հայերեն</div>
+              <div class="editor-row"><label>Default size (12–120 px)<input id="styleSize" type="number" inputmode="numeric" min="12" max="120" step="1" value="36"></label><label>Text color<input id="styleColor" type="color" value="#ffffff"></label></div>
+              <div class="hint">Default size affects inheriting lines. Custom sizes stay unchanged.</div><button type="button" class="ghost" id="applySizeAll">Apply default size to all lines</button>
+              <h3 class="style-section-title">Effects</h3>
               <div class="editor-row"><label>Outline width<input id="styleOutlineWidth" type="number" inputmode="numeric" min="0" max="12" step="1" value="0"></label><label>Outline color<input id="styleOutline" type="color" value="#000000"></label></div>
               <label class="style-check"><input id="styleBox" type="checkbox"> Background box behind the text</label>
               <div class="editor-row"><label>Box color<input id="styleBoxColor" type="color" value="#000000"></label><label>Box opacity <span id="styleBoxOpacityValue">35%</span><input id="styleBoxOpacity" type="range" min="0" max="1" step="0.05" value="0.35"></label></div>
               <button type="button" class="ghost" id="resetStyle">Reset to the default style</button>
             </div>
-            <div class="tab-content" data-panel="edit"><div id="editBlockList" class="edit-block-list"></div></div>
-            <div class="tab-content" data-panel="list"><div id="blockList" class="block-list"></div></div>
+            <div class="tab-content" data-panel="edit" role="tabpanel" aria-labelledby="tab-edit" id="editPanel"><div id="editBlockList" class="edit-block-list"></div></div>
+            <div class="tab-content" data-panel="list" role="tabpanel" aria-labelledby="tab-list" id="listPanel"><div id="blockList" class="block-list"></div></div>
           </div>
         </aside>
       </div>
     </div>
     <section class="panel timeline-panel">
-      <div class="panel-head"><span>Timeline</span><span class="hint">Select a line, then drag it or its edges</span></div>
+      <div class="panel-head"><span>Timeline</span><span class="hint" id="timelineKeyboardHelp">Tab to a clip; Enter/Space selects. ←/→ nudges 0.05 s (Shift: 0.5 s); ↑/↓ changes lane.</span></div>
       <div class="timeline-tools"><div class="transport"><button type="button" class="ghost" id="timelineStart" title="Go to start">|&lt;</button><button type="button" class="ghost" id="timelinePrev" title="Previous line">&lt;</button><button type="button" class="primary" id="timelinePlay" title="Play / pause (Space)">Play</button><button type="button" class="ghost" id="timelineNext" title="Next line">&gt;</button></div><span class="timeline-readout" id="timelineReadout">00:00.00 / 00:00.00</span><div class="zoom-control"><span>Zoom</span><input id="timelineZoom" type="range" min="10" max="180" value="60" step="1" aria-label="Timeline zoom" title="Zoom (also Ctrl + mouse wheel over the timeline)"><span id="zoomValue"></span></div></div>
-      <div class="timeline"><div class="timeline-inner" id="timelineInner"><div id="ruler" class="ruler" title="Click or drag here to move through the song"></div><div id="tracks" class="tracks"><div id="grid" class="grid"></div><div id="playhead" class="playhead"></div></div></div></div>
+      <div class="timeline"><div class="timeline-inner" id="timelineInner"><div id="ruler" class="ruler" title="Click or drag here to move through the song"></div><div id="tracks" class="tracks" role="group" aria-label="Caption timeline" aria-describedby="timelineKeyboardHelp"><div id="grid" class="grid"></div><div id="playhead" class="playhead"></div></div></div></div>
     </section>
   </section>
   <footer class="page-end">

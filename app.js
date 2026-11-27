@@ -25,6 +25,7 @@ const AUDIO_EXPORT_WIDTH = 1920, AUDIO_EXPORT_HEIGHT = 1080;
 // Each block is one subtitle line: { text, start, end, x, y, size?, width? }.
 // start and end are in seconds; x and y are the centre of the text in % of the video frame.
 let blocks = [];
+const renderedCaptionSizes = new Map();
 let selected = -1;
 // While the video seeks to a line the user picked, keep that line selected instead of
 // the one that happens to be under the playhead during the seek.
@@ -570,6 +571,41 @@ function activeBlock() {
   return blocks.findIndex((b, index) => isShown(index) && video.currentTime >= b.start && video.currentTime < b.end);
 }
 
+function resetCueStyle(cue, keys) {
+  pushUndo(); for (const key of keys) delete cue[key];
+  renderAll(); if (keys.some(key => ["font", "weight", "italic"].includes(key))) refreshFonts();
+}
+
+function updateStyleFeedback() {
+  const b = blocks[selected];
+  const customPosition = b && (b.x !== undefined || b.y !== undefined);
+  $("positionScopeNotice").classList.toggle("hidden", !customPosition);
+  if ($("positionScope")) $("positionScope").textContent = customPosition ? "Custom" : "Inherited";
+  if ($("fontScope")) $("fontScope").textContent = b && ["font", "weight", "italic"].some(key => b[key] !== undefined) ? "Custom" : "Inherited";
+  if ($("sizeScope")) $("sizeScope").textContent = b?.size !== undefined ? "Custom" : "Inherited";
+  if ($("cuePositionReadout") && b) { const pos = positionOf(b, style); $("cuePositionReadout").textContent = `X ${pos.x.toFixed(1)}% · Y ${pos.y.toFixed(1)}%`; }
+  if ($("resetCuePosition")) $("resetCuePosition").disabled = Boolean(exportController) || !customPosition;
+  if ($("resetCueSize")) $("resetCueSize").disabled = Boolean(exportController) || b?.size === undefined;
+  if ($("resetCueFont")) $("resetCueFont").disabled = Boolean(exportController) || !b || !["font", "weight", "italic"].some(key => b[key] !== undefined);
+  if ($("selectedFitInfo") && b) {
+    const rendered = renderedCaptionSizes.get(b.id), saved = b.size ?? style.size;
+    $("selectedFitInfo").textContent = rendered !== undefined && Math.abs(rendered - saved) > .1
+      ? `Saved size ${saved} px · currently fitted to ${rendered.toFixed(1)} px. Saved size is kept.`
+      : `Saved size ${saved} px${rendered === undefined ? " · no active caption at this time" : ""}.`;
+  }
+  const swatch = $("styleSwatch");
+  Object.assign(swatch.style, { font: fontSpec({}, style, Math.min(32, style.size)), color: style.color, webkitTextStroke: `${Math.min(2, style.outlineWidth)}px ${style.outline}`, paintOrder: "stroke fill" });
+}
+
+function updateGlobalHandle() {
+  const handle = $("globalPositionHandle");
+  handle.classList.toggle("hidden", activeTab !== "style" || Boolean(exportController) || !mediaFile);
+  const bounds = getMediaBounds(), wrap = $("videoWrap").getBoundingClientRect();
+  handle.style.left = `${bounds.left - wrap.left + style.x / 100 * bounds.width}px`;
+  handle.style.top = `${bounds.top - wrap.top + style.y / 100 * bounds.height}px`;
+  handle.setAttribute("aria-label", `Global position X ${style.x.toFixed(1)}%, Y ${style.y.toFixed(1)}%. Drag or use arrow keys; Shift moves faster.`);
+}
+
 const measureContext = document.createElement("canvas").getContext("2d");
 function renderPreview() {
   const i = activeBlock();
@@ -579,11 +615,16 @@ function renderPreview() {
   }
   const active = blocks.filter((b, index) => isShown(index) && video.currentTime >= b.start && video.currentTime < b.end);
   const bounds = getMediaBounds(), wrap = $("videoWrap").getBoundingClientRect();
-  const key = JSON.stringify([active, style, bounds.width, bounds.height, bounds.left - wrap.left, bounds.top - wrap.top, selected]);
+  $("gapNotice").classList.toggle("hidden", !video.paused || Boolean(exportController) || active.length > 0 || !blocks.length);
+  $("previewSelected").disabled = !blocks[selected] || !mediaFile || Boolean(exportController);
+  updateGlobalHandle();
+  const key = JSON.stringify([active, style, bounds.width, bounds.height, bounds.left - wrap.left, bounds.top - wrap.top, selected, activeTab, Boolean(exportController)]);
   if (key === shownKey) return;
   shownKey = key;
   overlay.replaceChildren();
   const layouts = captionLayouts(measureContext, active, style, bounds.width, bounds.height);
+  renderedCaptionSizes.clear(); layouts.forEach(layout => renderedCaptionSizes.set(layout.cue.id, layout.size));
+  updateStyleFeedback();
   $("layoutNotice").classList.toggle("hidden", !layouts.some(layout => layout.dense));
   for (const layout of layouts) {
     const node = document.createElement("div"), b = layout.cue;
@@ -642,6 +683,11 @@ overlay.onpointerdown = e => {
   if (index < 0) return;
   e.preventDefault();
   selected = index;
+  if (activeTab === "style" && (blocks[index].x !== undefined || blocks[index].y !== undefined)) {
+    renderInspector(); renderPreview();
+    status("This line has a custom position. Move the blue Global position handle, or choose Use global position for this line. Its font is kept.");
+    return;
+  }
   const from = activeTab === "style" ? style : positionOf(blocks[index], style);
   drag = { type: "position", index, global: activeTab === "style", startX: e.clientX, startY: e.clientY, x: from.x, y: from.y, moved: false, undo: snapshot() };
   try { overlay.setPointerCapture(e.pointerId); } catch { /* pointer already released */ }
@@ -659,6 +705,23 @@ overlay.onpointermove = e => {
   renderPreview(); renderInspector();
 };
 overlay.onpointerup = overlay.onpointercancel = () => { if (drag?.type === "position") { drag = null; autosave(); } };
+$("globalPositionHandle").onpointerdown = e => {
+  if (exportController) return;
+  e.preventDefault(); e.stopPropagation();
+  drag = { type: "position", index: selected, global: true, startX: e.clientX, startY: e.clientY, x: style.x, y: style.y, moved: false, undo: snapshot() };
+  try { $("globalPositionHandle").setPointerCapture(e.pointerId); } catch { /* pointer already released */ }
+};
+$("globalPositionHandle").onpointermove = overlay.onpointermove;
+$("globalPositionHandle").onpointerup = $("globalPositionHandle").onpointercancel = overlay.onpointerup;
+$("globalPositionHandle").onkeydown = e => {
+  if (exportController || !["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key)) return;
+  e.preventDefault(); e.stopPropagation(); pushUndo();
+  const amount = e.shiftKey ? 5 : 1;
+  if (["ArrowLeft", "ArrowRight"].includes(e.key)) style.x = Math.max(5, Math.min(95, style.x + (e.key === "ArrowRight" ? amount : -amount)));
+  else style.y = Math.max(5, Math.min(95, style.y + (e.key === "ArrowDown" ? amount : -amount)));
+  syncStyleInputs(); renderPreview();
+};
+
 
 
 // ---------------------------------------------------------------------------
@@ -849,10 +912,66 @@ function offerFreeLanes(apply) {
   $("cancelTimingEdit").onclick = () => { clearTimingNotice(); renderInspector(); renderEditBlocks(); };
 }
 
+function fieldError(input, message = "") {
+  let note = input.nextElementSibling;
+  if (!note?.classList.contains("field-error")) {
+    note = document.createElement("span"); note.className = "field-error"; note.id = `field-error-${crypto.randomUUID()}`;
+    note.setAttribute("role", "status"); input.after(note);
+    input.setAttribute("aria-describedby", note.id);
+  }
+  note.textContent = message; note.classList.toggle("hidden", !message);
+  input.setAttribute("aria-invalid", String(Boolean(message))); input.setCustomValidity(message);
+}
+
+function bindTimeField(input, cue, key) {
+  let beforeEdit = null, undoSaved = false;
+  input.addEventListener("focus", () => { beforeEdit = snapshot(); undoSaved = false; });
+  input.oninput = () => {
+    const value = Number(input.value), candidate = { ...cue, [key]: value };
+    if (!undoSaved && input.value.trim() && Number.isFinite(value) && candidate.start >= 0 && candidate.end > candidate.start && value !== cue[key]) {
+      pushUndo(beforeEdit || snapshot()); undoSaved = true;
+    }
+    editCueTiming(cue, { [key]: value }, input);
+  };
+  input.onblur = () => {
+    if (input.getAttribute("aria-invalid") !== "true" && !input.dataset.pendingTiming) input.value = cue[key].toFixed(2);
+  };
+}
+
+// Apply only valid numbers while typing; on blur show the exact committed value.
+function bindBoundedNumber(input, { min, max, get, apply, digits = 0 }) {
+  let beforeEdit = null, undoSaved = false;
+  input.addEventListener("focus", () => { beforeEdit = snapshot(); undoSaved = false; });
+  const commit = value => {
+    if (input.closest("#inspector") && !undoSaved) { pushUndo(beforeEdit || snapshot()); undoSaved = true; }
+    apply(value);
+  };
+  input.oninput = () => {
+    const number = Number(input.value);
+    if (!input.value.trim() || !Number.isFinite(number) || number < min || number > max) {
+      fieldError(input, `Use a number from ${min} to ${max}.`); return;
+    }
+    fieldError(input);
+    const value = Number(number.toFixed(digits));
+    if (value !== get()) commit(value);
+  };
+  const finish = () => {
+    const number = Number(input.value);
+    const value = input.value.trim() && Number.isFinite(number) ? Number(Math.max(min, Math.min(max, number)).toFixed(digits)) : get();
+    if (value !== get()) commit(value);
+    input.value = String(get()); fieldError(input); updateStyleFeedback();
+  };
+  input.onchange = finish; input.onblur = finish;
+}
+
 function editCueTiming(cue, changes, input = null, refreshInspector = false) {
-  if (input && (!input.value.trim() || !Number.isFinite(Number(input.value)))) return;
   const candidate = { ...cue, ...changes };
-  clampBlock(candidate);
+  const error = input && !input.value.trim() ? "Enter a time in seconds."
+    : !Number.isFinite(candidate.start) || !Number.isFinite(candidate.end) ? "Enter a numeric time in seconds."
+    : candidate.start < 0 || candidate.end < 0 ? "Times must be zero or greater."
+    : candidate.start >= candidate.end ? "Start must be before End." : "";
+  if (input) { fieldError(input, error); delete input.dataset.pendingTiming; }
+  if (error) { clearTimingNotice(); if (!input) status(error + " The cue was kept."); return false; }
   const proposed = blocks.map(b => b.id === cue.id ? candidate : b);
   const apply = (target, withUndo = false) => {
     if (withUndo) pushUndo();
@@ -862,6 +981,7 @@ function editCueTiming(cue, changes, input = null, refreshInspector = false) {
     if (withUndo || refreshInspector) { renderInspector(); renderEditBlocks(); }
   };
   if (laneConflicts(proposed)) {
+    if (input) input.dataset.pendingTiming = "true";
     offerFreeLanes(() => {
       const current = blocks.find(b => b.id === candidate.id);
       if (!current) return;
@@ -880,12 +1000,12 @@ function renderInspector() {
   const unsureNote = b.unsure
     ? '<div class="unsure-note">The AI was not sure about this line. Play it, and fix the times if they are off.<br><button type="button" class="ghost" id="markRight">The times are right</button></div>'
     : "";
-  box.innerHTML = `${unsureNote}<div class="field"><label for="editText">Text</label><textarea id="editText" class="lyrics" style="height:70px">${escapeHtml(b.text)}</textarea></div><div class="editor-row"><label>Text size<input id="editSize" type="number" min="12" max="160" value="${b.size ?? style.size}"></label><label>Line width (%)<input id="editWidth" type="number" min="20" max="100" value="${b.width ?? 80}"></label></div><div class="editor-row" style="margin-top:8px"><label>Start (s)<input id="editStart" type="number" step=".01" value="${b.start.toFixed(2)}"></label><label>End (s)<input id="editEnd" type="number" step=".01" value="${b.end.toFixed(2)}"></label></div><div class="row" style="margin-top:8px"><button type="button" class="ghost" id="setStart">Start here</button><button type="button" class="ghost" id="setEnd">End here</button></div><div class="hint" style="margin-top:5px">"Here" means the current video position.</div><div class="field" style="margin-top:14px"><label>Position <span class="hint">X ${Math.round(positionOf(b, style).x)}% · Y ${Math.round(positionOf(b, style).y)}%</span></label><input id="posX" class="range" type="range" min="5" max="95" value="${positionOf(b, style).x}" aria-label="Horizontal position"><input id="posY" class="range" type="range" min="5" max="95" value="${positionOf(b, style).y}" aria-label="Vertical position"></div><label>Font<select id="cueFont"><option value="">Use global</option>${fontOptions()}</select></label><div class="editor-row"><label>Weight<select id="cueWeight"><option value="">Use global</option><option value="400">Regular</option><option value="600">Semibold</option><option value="800">Extra bold</option></select></label><label>Slant<select id="cueItalic"><option value="">Use global</option><option value="false">Upright</option><option value="true">Italic</option></select></label></div><button type="button" class="ghost" id="useGlobal">Use global position and font style</button><button type="button" class="danger" id="deleteSelected" style="width:100%">Delete line</button>`;
+  box.innerHTML = `${unsureNote}<div class="field"><label for="editText">Text</label><textarea id="editText" class="lyrics" style="height:70px">${escapeHtml(b.text)}</textarea></div><div class="editor-row"><label>Saved size (12–160 px) <span id="sizeScope" class="scope-badge"></span><input id="editSize" type="number" min="12" max="160" value="${b.size ?? style.size}"></label><label>Line width (%)<input id="editWidth" type="number" min="20" max="100" value="${b.width ?? 80}"></label></div><div id="selectedFitInfo" class="hint"></div><button type="button" class="ghost" id="resetCueSize">Use global size</button><div class="editor-row" style="margin-top:8px"><label>Start (s)<input id="editStart" type="text" inputmode="decimal" value="${b.start.toFixed(2)}"></label><label>End (s)<input id="editEnd" type="text" inputmode="decimal" value="${b.end.toFixed(2)}"></label></div><div class="row" style="margin-top:8px"><button type="button" class="ghost" id="setStart">Start here</button><button type="button" class="ghost" id="setEnd">End here</button></div><div class="hint" style="margin-top:5px">"Here" means the current video position.</div><div class="field" style="margin-top:14px"><label>Position <span id="positionScope" class="scope-badge"></span> <span class="hint" id="cuePositionReadout">X ${Math.round(positionOf(b, style).x)}% · Y ${Math.round(positionOf(b, style).y)}%</span></label><input id="posX" class="range" type="range" min="5" max="95" value="${positionOf(b, style).x}" aria-label="Horizontal position"><input id="posY" class="range" type="range" min="5" max="95" value="${positionOf(b, style).y}" aria-label="Vertical position"></div><button type="button" class="ghost" id="resetCuePosition">Use global position</button><label>Font <span id="fontScope" class="scope-badge"></span><select id="cueFont"><option value="">Use global</option>${fontOptions()}</select></label><div class="editor-row"><label>Weight<select id="cueWeight"><option value="">Use global</option><option value="400">Regular</option><option value="600">Semibold</option><option value="800">Extra bold</option></select></label><label>Slant<select id="cueItalic"><option value="">Use global</option><option value="false">Upright</option><option value="true">Italic</option></select></label></div><button type="button" class="ghost" id="resetCueFont">Use global font style</button><button type="button" class="ghost" id="useGlobal">Use global position and font style</button><button type="button" class="danger" id="deleteSelected" style="width:100%">Delete line</button>`;
   $("editText").oninput = e => { b.text = e.target.value; renderPreview(); renderBlocks(); renderTimeline(); };
-  $("editSize").oninput = e => { b.size = Math.max(12, Math.min(160, Number(e.target.value) || style.size)); renderPreview(); };
-  $("editWidth").oninput = e => { b.width = Math.max(20, Math.min(100, Number(e.target.value) || 80)); renderPreview(); };
-  $("editStart").oninput = e => editCueTiming(b, { start: +e.target.value }, e.target);
-  $("editEnd").oninput = e => editCueTiming(b, { end: +e.target.value }, e.target);
+  bindBoundedNumber($("editSize"), { min: 12, max: 160, get: () => b.size ?? style.size, apply: value => { b.size = value; renderPreview(); updateStyleFeedback(); } });
+  bindBoundedNumber($("editWidth"), { min: 20, max: 100, get: () => b.width ?? 80, apply: value => { b.width = value; renderPreview(); } });
+  bindTimeField($("editStart"), b, "start");
+  bindTimeField($("editEnd"), b, "end");
   $("setStart").onclick = () => { pushUndo(); editCueTiming(b, { start: video.currentTime }, null, true); };
   $("setEnd").onclick = () => { pushUndo(); editCueTiming(b, { end: video.currentTime }, null, true); };
   if (b.unsure) $("markRight").onclick = () => { pushUndo(); delete b.unsure; renderAll(); };
@@ -898,7 +1018,11 @@ function renderInspector() {
   $("cueFont").value = b.font ?? "";
   $("cueFont").onchange = e => { pushUndo(); if (e.target.value) b.font = e.target.value; else delete b.font; refreshFonts(); };
   $("useGlobal").onclick = () => { pushUndo(); delete b.x; delete b.y; delete b.font; delete b.weight; delete b.italic; renderAll(); refreshFonts(); };
+  $("resetCuePosition").onclick = () => resetCueStyle(b, ["x", "y"]);
+  $("resetCueFont").onclick = () => resetCueStyle(b, ["font", "weight", "italic"]);
+  $("resetCueSize").onclick = () => resetCueStyle(b, ["size"]);
   $("deleteSelected").onclick = () => deleteBlock(selected);
+  updateStyleFeedback();
 }
 
 function deleteBlock(index) {
@@ -1005,10 +1129,9 @@ function renderEditBlocks() {
     });
     row.querySelector(".move-grip").onpointerdown = e => startReorder(e, displayIndex);
     textInput.oninput = e => { b.text = e.target.value; renderPreview(); renderBlocks(); renderTimeline(); };
-    startInput.oninput = e => editCueTiming(b, { start: Number(e.target.value) }, e.target);
-    endInput.oninput = e => editCueTiming(b, { end: Number(e.target.value) }, e.target);
-    startInput.onchange = () => renderEditBlocks();
-    endInput.onchange = () => renderEditBlocks();
+    for (const input of [startInput, endInput]) { const wrapper = document.createElement("div"); wrapper.className = "timing-field"; input.before(wrapper); wrapper.appendChild(input); }
+    bindTimeField(startInput, b, "start");
+    bindTimeField(endInput, b, "end");
     box.appendChild(row);
   });
 }
@@ -1173,7 +1296,13 @@ function updatePlayhead() {
   }
   $("clock").textContent = fmt(cur);
   $("timelineReadout").textContent = `${fmt(cur)} / ${fmt(d)}`;
-  $("timelinePlay").textContent = video.paused ? "Play" : "Pause";
+  $("timelinePlay").textContent = $("previewPlay").textContent = video.paused ? "Play" : "Pause";
+  const playable = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 0;
+  $("previewSeek").max = playable || 60; $("previewSeek").value = cur;
+  $("previewSeek").setAttribute("aria-valuetext", `${fmt(cur)} of ${fmt(playable)}`);
+  $("previewTime").textContent = `${fmt(cur)} / ${fmt(playable)}`;
+  $("previewMute").textContent = video.muted ? "Unmute" : "Mute";
+  $("previewMute").setAttribute("aria-pressed", String(video.muted));
   followPlayhead();
 }
 
@@ -1205,6 +1334,7 @@ function updateZoomReadout(d, width) {
 }
 
 function renderTimeline() {
+  const focusedCueId = document.activeElement?.classList?.contains("clip") ? document.activeElement.dataset.cueId : null;
   const inner = $("timelineInner");
   tracks.querySelectorAll(".track-row").forEach(x => x.remove());
   // A short song fills the visible width; a longer one gets timelineScale pixels per second.
@@ -1230,7 +1360,12 @@ function renderTimeline() {
     const lane = b.lane || 0, row = rows[Math.min(lane, rows.length - 1)] || rows[0], el = document.createElement("div");
     el.className = "clip" + (drag?.index === i && drag.collision ? " collision" : "") + (i === selected ? " selected" : "") + (b.unsure ? " unsure" : "");
     el.dataset.index = i;
+    el.dataset.cueId = b.id;
     el.dataset.n = number.get(i);
+    el.tabIndex = 0; el.setAttribute("role", "button");
+    el.setAttribute("aria-label", `Line ${number.get(i)}: ${b.text}. ${fmt(b.start)} to ${fmt(b.end)}. Lane ${lane + 1}.`);
+    el.setAttribute("aria-pressed", String(i === selected));
+    el.onkeydown = e => clipKeydown(e, b.id);
     el.title = `${number.get(i)}. ${b.text}\n${fmt(b.start)} → ${fmt(b.end)}`;
     el.style.left = (b.start / d * 100) + "%";
     el.style.width = Math.max((b.end - b.start) / d * 100, 0.2) + "%";
@@ -1246,11 +1381,38 @@ function renderTimeline() {
   });
   updateZoomReadout(d, width);
   updatePlayhead();
+  if (focusedCueId) [...tracks.querySelectorAll(".clip")].find(el => el.dataset.cueId === focusedCueId)?.focus({ preventScroll: true });
 }
 
 // While the video plays, the selected line changes often; mark it without drawing everything again.
 function markSelectedClip() {
-  tracks.querySelectorAll(".clip").forEach(el => el.classList.toggle("selected", Number(el.dataset.index) === selected));
+  tracks.querySelectorAll(".clip").forEach(el => {
+    const current = Number(el.dataset.index) === selected;
+    el.classList.toggle("selected", current); el.setAttribute("aria-pressed", String(current));
+  });
+}
+
+function clipKeydown(event, id) {
+  if (exportController || tap || event.ctrlKey || event.metaKey || event.altKey) return;
+  const index = blocks.findIndex(b => b.id === id), cue = blocks[index];
+  if (!cue) return;
+  const key = event.key;
+  if (!["Enter", " ", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Delete", "Backspace"].includes(key)) return;
+  event.preventDefault(); event.stopPropagation();
+  if (key === "Enter" || key === " ") { selectBlock(index, true); return; }
+  if (key === "Delete" || key === "Backspace") { deleteBlock(index); tracks.querySelector(".clip")?.focus(); return; }
+  selected = index;
+  if (key === "ArrowUp" || key === "ArrowDown") {
+    const lane = Math.max(0, cue.lane + (key === "ArrowDown" ? 1 : -1));
+    if (lane === cue.lane) return;
+    if (blocks.some(other => other.id !== cue.id && other.lane === lane && overlaps(cue, other))) return status("That lane contains an overlapping cue. Choose an empty lane; timings were kept.");
+    pushUndo(); cue.lane = lane; renderAll(); status(`Line moved to lane ${lane + 1}. Times were kept.`);
+  } else {
+    const amount = (event.shiftKey ? .5 : .05) * (key === "ArrowRight" ? 1 : -1), length = cue.end - cue.start;
+    const start = Math.max(0, Math.min(duration() - length, cue.start + amount));
+    if (Math.abs(start - cue.start) < 1e-7) return;
+    pushUndo(); editCueTiming(cue, { start, end: start + length }, null, true);
+  }
 }
 
 function renderAll() { assignLanes(blocks); renderBlocks(); renderEditBlocks(); renderInspector(); renderTimeline(); renderPreview(); }
@@ -1419,6 +1581,18 @@ video.addEventListener("seeked", () => {
   if (video.paused && !scrubbing && !drag && selectionOverride < 0) revealOnTimeline(video.currentTime);
 });
 
+$("previewPlay").onclick = togglePlay;
+$("previewSeek").oninput = e => {
+  if (!mediaFile || !Number.isFinite(video.duration)) return;
+  linePlaybackEnd = null; video.currentTime = Math.max(0, Math.min(video.duration, Number(e.target.value)));
+  updatePlayhead(); renderPreview();
+};
+$("previewMute").onclick = () => { video.muted = !video.muted; updatePlayhead(); };
+$("previewSelected").onclick = () => { if (blocks[selected] && mediaFile) { video.pause(); selectBlock(selected, true); } };
+video.addEventListener("volumechange", updatePlayhead);
+video.addEventListener("pause", renderPreview);
+video.addEventListener("seeked", renderPreview);
+
 $("timelineStart").onclick = () => { if (!video.src) return; video.currentTime = 0; updatePlayhead(); };
 $("timelinePlay").onclick = togglePlay;
 $("timelinePrev").onclick = () => stepBlock(-1);
@@ -1451,13 +1625,29 @@ $("textFile").onchange = async e => {
 let activeTab = "selected";
 function setActiveTab(tabName) {
   activeTab = tabName;
-  document.querySelectorAll(".tab-button").forEach(btn => btn.classList.toggle("active", btn.dataset.tab === tabName));
-  document.querySelectorAll(".tab-content").forEach(panel => panel.classList.toggle("active", panel.dataset.panel === tabName));
+  document.querySelectorAll(".tab-button").forEach(btn => {
+    const current = btn.dataset.tab === tabName;
+    btn.classList.toggle("active", current); btn.setAttribute("aria-selected", String(current)); btn.tabIndex = current ? 0 : -1;
+  });
+  document.querySelectorAll(".tab-content").forEach(panel => {
+    const current = panel.dataset.panel === tabName;
+    panel.classList.toggle("active", current); panel.hidden = !current;
+  });
+  renderPreview();
 }
-document.querySelectorAll(".tab-button").forEach(btn => btn.onclick = () => setActiveTab(btn.dataset.tab));
+document.querySelectorAll(".tab-button").forEach(btn => {
+  btn.onclick = () => setActiveTab(btn.dataset.tab);
+  btn.onkeydown = e => {
+    if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
+    e.preventDefault(); e.stopPropagation();
+    const tabs = [...document.querySelectorAll(".tab-button")], index = tabs.indexOf(btn);
+    const next = e.key === "Home" ? 0 : e.key === "End" ? tabs.length - 1 : (index + (e.key === "ArrowRight" ? 1 : -1) + tabs.length) % tabs.length;
+    setActiveTab(tabs[next].dataset.tab); tabs[next].focus();
+  };
+});
 
 $("fullscreen").onclick = async () => {
-  const wrap = $("videoWrap");
+  const wrap = $("previewShell");
   try {
     if (document.fullscreenElement) await document.exitFullscreen();
     else if (wrap.classList.contains("fullscreen-fallback")) wrap.classList.remove("fullscreen-fallback");
@@ -1469,7 +1659,7 @@ $("fullscreen").onclick = async () => {
 document.addEventListener("fullscreenchange", () => { shownKey = ""; renderPreview(); });
 window.addEventListener("keydown", e => {
   if (exportController) return;
-  if (e.key === "Escape") { $("videoWrap").classList.remove("fullscreen-fallback"); renderPreview(); }
+  if (e.key === "Escape") { $("previewShell").classList.remove("fullscreen-fallback"); renderPreview(); }
 });
 new ResizeObserver(() => { shownKey = ""; renderPreview(); }).observe($("videoWrap"));
 
@@ -1485,11 +1675,12 @@ function setExportLocked(locked) {
   } else {
     exportControlStates.forEach(([el, disabled]) => { el.disabled = disabled; });
     exportControlStates = [];
-    video.controls = true;
+    video.controls = false;
     document.body.classList.remove("exporting");
     updateUndoButtons();
   }
   $("cancelExport").classList.toggle("hidden", !locked);
+  renderPreview();
 }
 $("cancelExport").onclick = () => {
   exportController?.abort();
@@ -1500,9 +1691,8 @@ $("cancelExport").onclick = () => {
 // Global style
 // ---------------------------------------------------------------------------
 
-// Global style: one look for every line. Each change shows at once in the preview, is saved with the
-// project, and can be undone. The text size is for every line: changing it also replaces a size that
-// was given to a single line in Selected line.
+// Global defaults are saved and undoable. Position, font and size preserve cue overrides;
+// the explicit Apply default size to all lines action replaces custom sizes.
 function fontOptions() { return Object.entries(FONT_NAMES).map(([id, name]) => `<option value="${id}">${name}</option>`).join(""); }
 $("styleFont").innerHTML = fontOptions();
 const STYLE_LIMITS = { weight: [400, 800], x: [5, 95], y: [5, 95], size: [12, 120], outlineWidth: [0, 12], boxOpacity: [0, 1] };
@@ -1521,33 +1711,20 @@ $("stylePanel").addEventListener("focusout", () => { styleEditTarget = null; });
 function setStyle(changes, target) {
   beginStyleEdit(target);
   Object.assign(style, changes);
-  if ("size" in changes) blocks.forEach(b => delete b.size);
   updateStyleControls();
   if ("font" in changes || "weight" in changes || "italic" in changes) refreshFonts();
   renderPreview();
   renderInspector();
 }
 
-// A number field applies while typing, but only a whole value in range: an empty field, or "6" on the
-// way to "60", changes nothing yet. When the field is left, the value is put into range.
-function typedNumber(input, key) {
-  const [min, max] = STYLE_LIMITS[key], value = Number(input.value);
-  return input.value.trim() !== "" && Number.isFinite(value) && value >= min && value <= max ? Math.round(value) : null;
-}
-function finishNumber(input, key) {
-  const [min, max] = STYLE_LIMITS[key], value = Number(input.value);
-  const fixed = input.value.trim() === "" || !Number.isFinite(value) ? style[key] : Math.round(Math.min(max, Math.max(min, value)));
-  if (fixed !== style[key]) setStyle({ [key]: fixed }, input);
-  input.value = style[key];
-}
-[["styleSize", "size"], ["styleOutlineWidth", "outlineWidth"]].forEach(([id, key]) => {
-  const input = $(id);
-  input.oninput = () => { const value = typedNumber(input, key); if (value !== null && value !== style[key]) setStyle({ [key]: value }, input); };
-  input.onchange = () => finishNumber(input, key);
-  // Scrolling the page with the mouse wheel over a number field that has the focus would change it.
+[["styleSize", "size"], ["styleOutlineWidth", "outlineWidth"], ["styleXNumber", "x"], ["styleYNumber", "y"]].forEach(([id, key]) => {
+  const input = $(id), [min, max] = STYLE_LIMITS[key];
+  bindBoundedNumber(input, { min, max, get: () => style[key], apply: value => setStyle({ [key]: value }, input), digits: ["x", "y"].includes(key) ? 1 : 0 });
   input.addEventListener("wheel", () => { if (document.activeElement === input) input.blur(); }, { passive: true });
 });
-$("styleSize").addEventListener("change", () => status(`All lines now have text size ${style.size}.`));
+$("applySizeAll").onclick = () => { pushUndo(); blocks.forEach(b => delete b.size); renderPreview(); renderInspector(); status(`All lines now inherit the default size ${style.size}. Undo restores custom sizes.`); };
+$("centerGlobalPosition").onclick = e => { setStyle({ x: 50, y: 50 }, e.currentTarget); syncStyleInputs(); };
+$("useSelectedGlobalPosition").onclick = () => { if (blocks[selected]) resetCueStyle(blocks[selected], ["x", "y"]); };
 
 $("styleColor").oninput = e => setStyle({ color: e.target.value }, e.target);
 $("styleX").oninput = e => setStyle({ x: Number(e.target.value) }, e.target);
@@ -1570,6 +1747,8 @@ $("resetStyle").onclick = e => {
 // Settings that do nothing at the moment are greyed out: the outline color without an outline, and
 // the box color and opacity without a box.
 function updateStyleControls() {
+  for (const key of ["x", "y"]) { const input = $(key === "x" ? "styleXNumber" : "styleYNumber"); if (document.activeElement !== input) input.value = style[key]; }
+  updateStyleFeedback();
   $("globalPositionReadout").textContent = `X ${style.x.toFixed(1)}% · Y ${style.y.toFixed(1)}%`;
   $("styleOutline").disabled = style.outlineWidth === 0;
   $("styleBoxColor").disabled = !style.box;
@@ -1578,6 +1757,8 @@ function updateStyleControls() {
 }
 
 function syncStyleInputs() {
+  $("styleXNumber").value = style.x;
+  $("styleYNumber").value = style.y;
   $("styleX").value = style.x;
   $("styleY").value = style.y;
   $("styleFont").value = style.font;

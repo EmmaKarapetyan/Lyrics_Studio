@@ -79,6 +79,9 @@ def main():
         return result
     def js(script, async_=False):
         return request('POST', f'/session/{session}/execute/' + ('async' if async_ else 'sync'), {'script': script, 'args': []})
+    def keys(selector, value):
+        element = request('POST', f'/session/{session}/element', {'using':'css selector','value':selector})['element-6066-11e4-a52e-4f735466cecf']
+        request('POST', f'/session/{session}/element/{element}/value', {'text':value})
     def test(name, script):
         result = js('const done = arguments[arguments.length-1]; (async () => { const {qa} = await import("/app.js"); const assert = (ok, text) => {if (!ok) throw Error(text)}; ' + script + '\n})().then(() => done({ok:true}), e => done({ok:false,error:e.stack}));', True)
         print(('PASS ' if result['ok'] else 'FAIL ') + name, flush=True)
@@ -186,7 +189,7 @@ def main():
           await qa.waitForMedia(video,'seeked',()=>!video.seeking);qa.setActiveTab('style');qa.renderPreview();
           const input=document.getElementById('styleX');input.value=35;input.dispatchEvent(new Event('input',{bubbles:true}));
           assert(qa.state().style.x===35 && qa.state().blocks[0].x===undefined && qa.state().blocks[1].x===75,'inheritance or override');
-          const layer=document.getElementById('overlay'), node=layer.querySelector('[data-cue-id]'), r=node.getBoundingClientRect();
+          const layer=document.getElementById('overlay'), node=document.getElementById('globalPositionHandle'), r=node.getBoundingClientRect();
           node.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,clientX:r.left+5,clientY:r.top+5,pointerId:6}));
           layer.dispatchEvent(new PointerEvent('pointermove',{clientX:r.left+35,clientY:r.top+20,pointerId:6}));
           layer.dispatchEvent(new PointerEvent('pointerup',{pointerId:6}));
@@ -317,6 +320,126 @@ def main():
           qa.selectBlock(1,false);document.getElementById('useGlobal').click();
           assert(qa.state().blocks[1].font===undefined&&qa.state().blocks[1].weight===undefined&&qa.state().blocks[1].italic===undefined,'font override reset');
           qa.undo();assert(qa.state().blocks[1].weight===600,'font reset undo');
+        ''')
+        test('C4-LS01 global handle follows pointer while custom positions/fonts stay intact', '''
+          qa.reset([{text:'Custom line',start:0,end:12,x:5,y:5,font:'script',size:64},{text:'Inheriting line',start:0,end:12}]);
+          const video=document.getElementById('video');video.currentTime=1;await qa.waitForMedia(video,'seeked',()=>!video.seeking);
+          qa.setActiveTab('style');qa.renderPreview();const before=qa.state();
+          let node=document.querySelector('#overlay [data-cue-id="'+before.blocks[0].id+'"]'),r=node.getBoundingClientRect();
+          node.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,clientX:r.left+r.width/2,clientY:r.top+r.height/2,pointerId:21}));
+          document.getElementById('overlay').dispatchEvent(new PointerEvent('pointermove',{clientX:r.left+r.width/2+40,clientY:r.top+r.height/2+30,pointerId:21}));
+          assert(qa.state().style.x===before.style.x&&qa.state().style.y===before.style.y,'custom caption silently changed global target');
+          assert(!document.getElementById('positionScopeNotice').classList.contains('hidden'),'override explanation missing');
+          const handle=document.getElementById('globalPositionHandle'),h=handle.getBoundingClientRect();
+          handle.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,clientX:h.x+h.width/2,clientY:h.y+h.height/2,pointerId:22}));
+          handle.dispatchEvent(new PointerEvent('pointermove',{clientX:h.x+h.width/2+30,clientY:h.y+h.height/2-30,pointerId:22}));
+          handle.dispatchEvent(new PointerEvent('pointerup',{pointerId:22}));
+          assert(Math.abs(handle.getBoundingClientRect().x-h.x-30)<1,'global drag handle did not follow pointer');
+          assert(qa.state().style.x>before.style.x&&qa.state().style.y<before.style.y,'global handle did not change global controls');
+          assert(qa.state().blocks[0].x===5&&qa.state().blocks[0].y===5&&qa.state().blocks[0].font==='script','global drag changed override');
+          qa.undo();assert(qa.state().style.x===before.style.x,'global handle drag not one undo');
+          document.getElementById('useSelectedGlobalPosition').click();
+          assert(qa.state().blocks[0].x===undefined&&qa.state().blocks[0].y===undefined&&qa.state().blocks[0].font==='script','position reset cleared font');
+          assert(qa.state().blocks[0].size===64,'position reset cleared size');
+          qa.reset([{text:'Only X override',start:0,end:12,x:5,font:'mono'}]);qa.setActiveTab('style');
+          assert(!document.getElementById('positionScopeNotice').classList.contains('hidden'),'partial override explanation missing');
+          document.getElementById('useSelectedGlobalPosition').click();assert(qa.state().blocks[0].font==='mono'&&qa.state().blocks[0].x===undefined,'partial reset cleared font');
+        ''')
+        test('C4-LS02 Edit Lines rejects invalid/reversed times with field errors', '''
+          qa.reset([{text:'A',start:3.5,end:4},{text:'B',start:5,end:6}]);qa.setActiveTab('edit');
+          const video=document.getElementById('video');video.currentTime=3.7;await qa.waitForMedia(video,'seeked',()=>!video.seeking);
+          const row=document.querySelector('.edit-block-row'),input=row.querySelectorAll('input')[0];
+          for(const value of ['banana','','-1','4','4.8']){
+            input.focus();assert(document.activeElement===input,'Edit Lines input cannot focus '+JSON.stringify({panel:getComputedStyle(document.getElementById('editPanel')).display,hidden:document.getElementById('editPanel').hidden,connected:input.isConnected}));input.value=value;input.dispatchEvent(new Event('input',{bubbles:true}));input.blur();
+            assert(qa.state().blocks[0].start===3.5&&qa.state().blocks[0].end===4,'invalid timing changed canonical cue: '+value);
+            assert(input.getAttribute('aria-invalid')==='true'&&input.nextElementSibling.textContent.length>0,'missing field error: '+value);
+          }
+          const end=row.querySelectorAll('input')[1];end.value='3';end.dispatchEvent(new Event('input',{bubbles:true}));end.blur();
+          assert(qa.state().blocks[0].end===4&&end.getAttribute('aria-invalid')==='true','end before start accepted');
+          end.value='4';end.dispatchEvent(new Event('input',{bubbles:true}));
+          input.focus();input.value='3.6';input.dispatchEvent(new Event('input',{bubbles:true}));input.blur();
+          assert(qa.state().blocks[0].start===3.6&&qa.state().blocks[0].end===4,'valid timing not applied exactly');
+          assert(Number(input.value)===qa.state().blocks[0].start&&input.getAttribute('aria-invalid')==='false','valid field disagrees with committed timing');
+          qa.undo();assert(qa.state().blocks[0].start===3.5,'valid timing not undoable');
+        ''')
+        test('C4-LS03 external controls leave corner and bottom captions reachable', '''
+          qa.reset([{text:'Corner caption',start:0,end:12,x:95,y:5}]);qa.setActiveTab('selected');
+          const video=document.getElementById('video');video.currentTime=1;await qa.waitForMedia(video,'seeked',()=>!video.seeking);qa.renderPreview();
+          document.getElementById('videoWrap').scrollIntoView({block:'center'});
+          let node=document.querySelector('#overlay .subtitle-overlay'),r=node.getBoundingClientRect();
+          assert(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)===node,'corner caption intercepted by controls');
+          assert(!video.controls,'native scrubber still overlays captions');
+          const picture=document.getElementById('videoWrap').getBoundingClientRect(),toolbar=document.querySelector('.preview-transport').getBoundingClientRect();
+          assert(toolbar.top>=picture.bottom-.1,'toolbar overlaps picture');
+          assert(document.getElementById('fullscreen').getBoundingClientRect().top>=picture.bottom-.1,'fullscreen overlays picture');
+          qa.reset([{text:'English',start:0,end:4},{text:'Հայերեն',start:2,end:8}],{style:{size:52,y:95,box:true}});
+          video.currentTime=3;await qa.waitForMedia(video,'seeked',()=>!video.seeking);qa.renderPreview();
+          document.getElementById('videoWrap').scrollIntoView({block:'center'});
+          for(node of document.querySelectorAll('#overlay .subtitle-overlay')){r=node.getBoundingClientRect();assert(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)===node,'bottom caption covered');}
+          document.getElementById('previewPlay').click();assert(!video.paused,'external play failed');document.getElementById('previewPlay').click();assert(video.paused,'external pause failed');
+          await document.getElementById('fullscreen').onclick();
+          const shell=document.fullscreenElement||document.querySelector('.fullscreen-fallback');assert(shell.contains(document.querySelector('.preview-transport'))&&shell.contains(document.getElementById('overlay')),'fullscreen lost toolbar/captions');
+          await document.getElementById('fullscreen').onclick();
+        ''')
+        test('C4-LS05 gap feedback keeps playback truth and previews only on request', '''
+          qa.reset([{text:'Starts later',start:3.5,end:4}]);const video=document.getElementById('video');video.pause();video.currentTime=1;
+          await qa.waitForMedia(video,'seeked',()=>!video.seeking);qa.setActiveTab('style');
+          const font=document.getElementById('styleFont');font.value='serif';font.dispatchEvent(new Event('change',{bubbles:true}));await qa.waitForFonts();
+          assert(video.currentTime===1&&!document.querySelector('#overlay .subtitle-overlay'),'style edit changed playhead or added false caption');
+          assert(!document.getElementById('gapNotice').classList.contains('hidden'),'gap explanation missing');
+          assert(document.getElementById('styleSwatch').textContent.includes('Հայերեն'),'global style swatch missing');
+          document.getElementById('previewSelected').click();await qa.waitForMedia(video,'seeked',()=>!video.seeking);qa.renderPreview();
+          assert(video.currentTime===3.5&&video.paused&&document.querySelector('#overlay .subtitle-overlay'),'explicit selected-line preview failed');
+        ''')
+        test('C4-LS04 set up native size entry', '''
+          qa.reset([{text:'Long caption Հայերեն '.repeat(20),start:0,end:12,size:64,font:'script',x:40,y:80},{text:'Inherited',start:0,end:12}]);
+          const video=document.getElementById('video');video.currentTime=1;await qa.waitForMedia(video,'seeked',()=>!video.seeking);qa.setActiveTab('style');
+          document.getElementById('styleSize').focus();
+        ''')
+        keys('#styleSize','\ue009a\ue000180\ue004')
+        test('C4-LS04 global invalid size clamps on real Tab and keeps overrides', '''
+          assert(document.getElementById('styleSize').value==='120'&&document.getElementById('styleSize').validity.valid,'global size still invalid after Tab');
+          assert(qa.state().style.size===120&&qa.state().blocks[0].size===64,'default size overwrote local size');
+          qa.setActiveTab('selected');document.getElementById('editSize').focus();
+        ''')
+        keys('#editSize','\ue009a\ue000999\ue004')
+        test('C4-LS04 saved/fitted size and explicit apply-to-all are clear and undoable', '''
+          assert(document.getElementById('editSize').value==='160'&&document.getElementById('editSize').validity.valid,'selected size still invalid after Tab');
+          assert(qa.state().blocks[0].size===160&&document.getElementById('sizeScope').textContent==='Custom','custom size scope wrong');
+          assert(document.getElementById('selectedFitInfo').textContent.includes('Saved size 160')&&document.getElementById('selectedFitInfo').textContent.includes('fitted'),'saved/fitted sizes not distinguished');
+          qa.setActiveTab('style');document.getElementById('applySizeAll').click();assert(qa.state().blocks.every(b=>b.size===undefined),'apply default to all did not reset overrides');
+          qa.undo();assert(qa.state().blocks[0].size===160,'apply-to-all not undoable');
+          qa.setActiveTab('selected');document.getElementById('resetCueSize').click();assert(qa.state().blocks[0].size===undefined&&qa.state().blocks[0].font==='script'&&qa.state().blocks[0].x===40,'size reset affected another style group');
+        ''')
+        test('C4-LS06 set up keyboard timeline navigation', '''
+          qa.reset([{text:'Keyboard A',start:1,end:2},{text:'Keyboard B',start:3,end:4}]);qa.setActiveTab('selected');
+          document.getElementById('timelineZoom').focus();
+        ''')
+        keys('#timelineZoom','\ue004')
+        test('C4-LS06 Tab reaches named timeline clip', '''
+          const clip=document.activeElement;assert(clip.classList.contains('clip')&&clip.getAttribute('role')==='button','Tab cannot reach a clip');
+          assert(clip.getAttribute('aria-label').includes('Keyboard A')&&clip.getAttribute('aria-label').includes('Lane 1'),'clip has no descriptive name');
+        ''')
+        keys('.clip[data-index="0"]','\ue007\ue014')
+        test('C4-LS06 Enter selects and ArrowRight nudges focused clip', '''
+          assert(Math.abs(qa.state().blocks[0].start-1.05)<.001&&qa.state().selected===0,'keyboard nudge failed');
+          assert(document.activeElement.classList.contains('clip')&&document.activeElement.getAttribute('aria-pressed')==='true','clip focus/selection lost');
+        ''')
+        keys('.clip[data-index="0"]','\ue008\ue014\ue000\ue015')
+        test('C4-LS06 Shift nudge and vertical lane keys preserve other cues', '''
+          assert(Math.abs(qa.state().blocks[0].start-1.55)<.001&&qa.state().blocks[0].lane===1,'Shift/lane nudge failed');
+          assert(qa.state().blocks[1].start===3&&qa.state().blocks[1].lane===0,'keyboard moved unrelated cue');
+          document.getElementById('tab-selected').focus();
+        ''')
+        keys('#tab-selected','\ue014')
+        test('C4-LS06 tabs expose state and support keyboard arrows', '''
+          assert(document.activeElement.id==='tab-style'&&document.getElementById('tab-style').getAttribute('aria-selected')==='true','tab selection not exposed');
+          assert(document.getElementById('tab-selected').getAttribute('aria-selected')==='false'&&document.getElementById('inspector').hidden&&!document.getElementById('stylePanel').hidden,'panel state disagrees');
+          qa.setActiveTab('selected');document.getElementById('editStart').focus();window.beforeFieldArrow=JSON.stringify(qa.state().blocks);
+        ''')
+        keys('#editStart','\ue014')
+        test('C4-LS06 input arrow keys retain native editing', '''
+          assert(JSON.stringify(qa.state().blocks)===window.beforeFieldArrow,'field arrow triggered timeline shortcut');
         ''')
         test('LS-03 actual canvas recording retains opening and overlap captions', '''
           // A short, real video fixture generated inside the browser.
