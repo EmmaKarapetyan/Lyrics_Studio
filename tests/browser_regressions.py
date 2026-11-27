@@ -234,6 +234,33 @@ def main():
           const event=new KeyboardEvent('keydown',{bubbles:true,cancelable:true,code:'Space',key:' '});button.dispatchEvent(event);
           assert(!event.defaultPrevented && document.activeElement===button,'Space hijacked');
         ''')
+        test('602-LS10 prepare native End/Home seek regression', '''
+          qa.reset([{text:'One',start:0,end:4},{text:'Two',start:4,end:8},{text:'Three',start:8,end:12}]);
+          document.getElementById('video').pause();document.getElementById('previewSeek').focus();
+        ''')
+        keys('#previewSeek', '\ue010')
+        test('602-LS10 EOF action names its exact insertion range', '''
+          const video=document.getElementById('video');await qa.waitForMedia(video,'seeked',()=>!video.seeking);
+          assert(video.currentTime===12,'native End did not reach media end');document.getElementById('addBlock').click();
+          window.qaStaleEndingButton=document.getElementById('addEndingLine');
+          assert(window.qaStaleEndingButton.textContent.includes('00:10.00–00:12.00'),'ending range is missing from action');
+        ''')
+        keys('#previewSeek', '\ue011')
+        test('602-LS10 Home dismisses EOF offer and rejects its detached action', '''
+          const video=document.getElementById('video');await qa.waitForMedia(video,'seeked',()=>!video.seeking);
+          assert(video.currentTime===0,'native Home did not reach start');
+          assert(document.getElementById('addLineNotice').classList.contains('hidden')&&!document.getElementById('addEndingLine'),'EOF warning/action survived Home');
+          window.qaStaleEndingButton.click();delete window.qaStaleEndingButton;assert(qa.state().blocks.length===3,'detached stale button added an ending cue');
+          document.getElementById('addBlock').click();const added=qa.state().blocks.at(-1);
+          assert(added.start===0&&added.end===2,'main Add did not use the new playhead');qa.undo();
+          video.currentTime=12;await qa.waitForMedia(video,'seeked',()=>!video.seeking);document.getElementById('addBlock').click();
+          const stale=document.getElementById('addEndingLine');video.currentTime=0;stale.click();
+          assert(qa.state().blocks.length===3,'action accepted a seek before media events fired');await qa.waitForMedia(video,'seeked',()=>!video.seeking);
+          video.currentTime=12;await qa.waitForMedia(video,'seeked',()=>!video.seeking);document.getElementById('addBlock').click();document.getElementById('timelineStart').click();
+          assert(document.getElementById('addLineNotice').classList.contains('hidden'),'timeline seek kept EOF prompt');await qa.waitForMedia(video,'seeked',()=>!video.seeking);
+          video.currentTime=11.8;await qa.waitForMedia(video,'seeked',()=>!video.seeking);document.getElementById('addBlock').click();await video.play();video.pause();
+          assert(document.getElementById('addLineNotice').classList.contains('hidden')&&qa.state().blocks.length===3,'playback kept a stale prompt');
+        ''')
         test('LS-11 Play line stops at cue end', '''
           qa.reset([{text:'One',start:0,end:.25},{text:'Two',start:.25,end:4}]);
           document.querySelector('[data-play]').click(); await new Promise(r=>setTimeout(r,700));
@@ -690,6 +717,35 @@ def main():
           assert(!document.getElementById('exportVideo').disabled && !document.getElementById('clearAll').disabled,'export stayed locked');
           assert(document.getElementById('status').textContent.includes('Export error'),'missing media error');
         ''')
+        test('602-LS11 recovery times survive unchanged autosaves, legacy data and new writers', '''
+          const {SessionStore}=await import('/session-store.js');const key='qa.recovery-time.'+crypto.randomUUID(),stamp='2001-01-01T01:02:03.000Z';
+          const data={lyrics:'One box',blocks:[{text:'One box',start:0,end:4}],manualSelected:0};
+          const shared={lyrics:'Other tab',blocks:[],_save:{savedAt:stamp}};
+          localStorage.setItem(key,JSON.stringify(shared));
+          const store=new SessionStore(key);store.writer='old-writer';store.conflict=true;
+          const copyKey=key+'.recovery.old-writer',raw=JSON.stringify({data,savedAt:stamp,kind:'conflict'});localStorage.setItem(copyKey,raw);
+          await store.save(JSON.stringify(data));await store.save(JSON.stringify(data));
+          assert(localStorage.getItem(copyKey)===raw,'unchanged autosaves rewrote the original copy/time');
+          store.preserve(JSON.stringify({manualSelected:-1,blocks:[{end:4,start:0,text:'One box'}],lyrics:'One box'}));
+          assert(localStorage.getItem(copyKey)===raw,'selection/key-order changes refreshed a recovery time');
+          const reloaded=new SessionStore(key);assert(reloaded.restore().lyrics==='One box'&&reloaded.conflict,'reload lost local conflict');
+          assert(reloaded.recoveries().length===1&&reloaded.recoveries()[0].key===copyKey&&reloaded.recoveries()[0].savedAt===stamp,'reload made an unchanged draft look newly saved');
+          await reloaded.save(JSON.stringify(data));assert(reloaded.recoveries().length===1,'new writer duplicated an unchanged recovery');
+          const edited={...data,lyrics:'Actually edited',blocks:[{text:'Actually edited',start:0,end:4}]};await reloaded.save(JSON.stringify(edited));
+          assert(reloaded.recoveries().length===2&&reloaded.recoveries().some(item=>item.data.lyrics==='Actually edited'&&item.savedAt!==stamp),'real edit did not receive its own saved time');
+          assert(JSON.parse(localStorage.getItem(copyKey)).savedAt===stamp,'real edit changed the older copy');
+          await reloaded.save(JSON.stringify(edited),true);
+          assert(reloaded.recoveries().some(item=>item.kind==='previous'&&item.data.lyrics==='Other tab'&&item.savedAt===stamp),'takeover replaced the shared project original saved time');
+          for(const bad of [undefined,'not a date']){
+            const legacyKey=key+'.recovery.legacy-'+String(bad),legacyData={lyrics:'Legacy '+String(bad),blocks:[]};
+            localStorage.setItem(legacyKey,JSON.stringify({data:legacyData,savedAt:bad}));
+            const before=localStorage.getItem(legacyKey);reloaded.preserve(JSON.stringify(legacyData));
+            assert(localStorage.getItem(legacyKey)===before&&reloaded.recoveries().find(item=>item.key===legacyKey)?.savedAt===null,'legacy unknown time was invented or copy hidden');
+          }
+          localStorage.setItem(key,'damaged legacy shared save');const damaged=new SessionStore(key);const repaired=await damaged.save(JSON.stringify(edited),true);
+          assert(repaired.ok&&JSON.parse(localStorage.getItem(key)).lyrics==='Actually edited','explicit takeover could not replace a damaged legacy shared save');
+          for(const storage of [localStorage,sessionStorage])for(const name of Object.keys(storage))if(name.startsWith(key))storage.removeItem(name);
+        ''')
         test('QAV2-06 preview storage scopes and legacy migration', '''
           const {SessionStore,sessionKey}=await import('/session-store.js');
           assert(sessionKey('/preview/one/')!==sessionKey('/preview/two/'),'preview paths share drafts');
@@ -725,11 +781,17 @@ def main():
           assert(!document.getElementById('storageNotice').classList.contains('hidden'),'conflict warning missing');
           await qa.autosave();assert(JSON.parse(localStorage.getItem(qa.STORAGE_KEY)).blocks[0].text==='Tab B','conflict overwrote shared save');
           assert(qa.state().lyrics==='A unsaved'&&qa.sessionStore.recoveries().length,'local recovery missing');
+          const copy=qa.sessionStore.recoveries().find(item=>item.data.lyrics==='A unsaved');assert(copy,'conflict copy missing before reload');
+          const value=JSON.parse(localStorage.getItem(copy.key));value.savedAt='2002-02-02T02:02:02.000Z';localStorage.setItem(copy.key,JSON.stringify(value));
+          sessionStorage.setItem('qa.expectedRecoveryTime',JSON.stringify({key:copy.key,savedAt:value.savedAt,count:qa.sessionStore.recoveries().length}));
         ''')
         request('POST',f'/session/{session}/refresh',{})
         test('QAV2-06 local conflict survives reload and explicit takeover preserves both versions', '''
           qa.pauseAutosaveTimer();assert(qa.state().lyrics==='A unsaved','reload discarded conflicting tab');
           assert(qa.sessionStore.conflict&&!document.getElementById('storageNotice').classList.contains('hidden'),'reload lost conflict warning');
+          const expected=JSON.parse(sessionStorage.getItem('qa.expectedRecoveryTime')),copy=qa.sessionStore.recoveries().find(item=>item.key===expected.key);
+          assert(copy?.savedAt===expected.savedAt&&qa.sessionStore.recoveries().length===expected.count,'actual reload refreshed or duplicated an unchanged conflict copy');
+          const label=[...document.getElementById('recoveryDraft').options].find(option=>option.value===expected.key);assert(label?.textContent.includes(new Date(expected.savedAt).toLocaleString()),'reload picker replaced the saved time');sessionStorage.removeItem('qa.expectedRecoveryTime');
           await document.getElementById('takeOverAutosave').onclick();
           assert(JSON.parse(localStorage.getItem(qa.STORAGE_KEY)).lyrics==='A unsaved','explicit takeover did not save');
           assert(qa.sessionStore.recoveries().some(item=>item.data.blocks[0]?.text==='Tab B'),'other saved version not preserved');
@@ -744,13 +806,14 @@ def main():
         test('104-LS08 recovery labels distinguish same-time drafts and preview safely before opening', '''
           qa.pauseAutosaveTimer();const before=qa.state();
           const stamp='2026-11-28T01:54:20.000Z';
-          const copies=[{id:'qa-label-a',kind:'conflict',text:'TAB A CAPTION <img src=x>'},{id:'qa-label-b',kind:'previous',text:'TAB B CAPTION'},{id:'qa-label-legacy',text:'LEGACY CAPTION'}];
-          for(const copy of copies){const value={savedAt:stamp,data:{mediaName:'qa-12-second.wav',lyrics:copy.text,blocks:[{text:copy.text,start:0,end:4},{text:'Second',start:4,end:8}],manualDraft:[{text:'Draft '+copy.text,start:8,end:12}]}};if(copy.kind)value.kind=copy.kind;localStorage.setItem(qa.STORAGE_KEY+'.recovery.'+copy.id,JSON.stringify(value));}
+          const copies=[{id:'qa-label-a',kind:'conflict',text:'TAB A CAPTION <img src=x>'},{id:'qa-label-b',kind:'previous',text:'TAB B CAPTION'},{id:'qa-label-legacy',text:'LEGACY CAPTION'},{id:'qa-label-unknown',text:'UNKNOWN TIME',unknown:true}];
+          for(const copy of copies){const value={savedAt:copy.unknown?'invalid old time':stamp,data:{mediaName:'qa-12-second.wav',lyrics:copy.text,blocks:[{text:copy.text,start:0,end:4},{text:'Second',start:4,end:8}],manualDraft:[{text:'Draft '+copy.text,start:8,end:12}]}};if(copy.kind)value.kind=copy.kind;localStorage.setItem(qa.STORAGE_KEY+'.recovery.'+copy.id,JSON.stringify(value));}
           await qa.autosave(true);const picker=document.getElementById('recoveryDraft');
           const options=copies.map(copy=>[...picker.options].find(option=>option.value.endsWith(copy.id)));
-          assert(options.every(Boolean)&&new Set(options.map(option=>option.textContent)).size===3,'same-time recovery labels are ambiguous');
+          assert(options.every(Boolean)&&new Set(options.map(option=>option.textContent)).size===4,'same-time recovery labels are ambiguous');
           assert(options[0].textContent.includes('Conflict copy')&&options[0].textContent.includes('TAB A CAPTION')&&options[1].textContent.includes('Previous version')&&options[2].textContent.includes('Saved copy'),'source markers or snippets missing');
           document.getElementById('browserRecovery').open=true;
+          picker.value=options[3].value;picker.dispatchEvent(new Event('change',{bubbles:true}));assert(options[3].textContent.includes('Original time unknown')&&document.getElementById('recoveryPreview').textContent.includes('Saved: Original time unknown'),'unknown time is not explained in picker/preview');
           picker.value=options[0].value;picker.dispatchEvent(new Event('change',{bubbles:true}));
           const preview=document.getElementById('recoveryPreview');assert(preview.textContent.includes('TAB A CAPTION <img src=x>')&&preview.textContent.includes('00:00.00')&&preview.textContent.includes('qa-label-a')&&!preview.querySelector('img'),'draft preview missing, unsafe or unidentifiable');
           assert(JSON.stringify(qa.state())===JSON.stringify(before),'preview altered current project');

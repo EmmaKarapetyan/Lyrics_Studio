@@ -89,6 +89,8 @@ To fix a line:
 
 When paused in a gap, **No active caption at this time** explains the empty picture. Global style also has a separate Latin/Armenian swatch. **Preview selected line** seeks to its start only when requested; style changes never insert a sample into the video or seek automatically.
 
+End-of-media insertion offers close when you seek, start playback or change the source. Their Add action shows the exact insertion range; an old action cannot insert at the previous playhead position.
+
 ### 4. Export the video
 
 Click **Export High Quality Video**. The browser renders frames at exact source timestamps, then adds the original audio and downloads the MP4. Keep the tab open until the download starts. Export currently requires Chrome or Edge with WebCodecs; rendering and conversion speed depend on video size and your computer. The output keeps the picture aspect ratio and rounds odd display dimensions up to even H.264 dimensions, adding a minimal letterbox when needed. An audio-only source becomes 1920×1080. Short or missing audio never cuts off the picture or its tail captions; longer audio is trimmed to the source timeline. Source and editing controls are locked for the job; **Cancel export** releases them. Rendering begins at source time zero, including captions shorter than 250 ms. Fonts finish loading before rendering.
@@ -104,6 +106,8 @@ Everything except the video file, including uncommitted Split evenly drafts, is 
 If another tab saves a different version, this tab stops writing over the shared save and keeps a recovery draft. The warning offers **Download this tab’s project** and **Use this tab for autosave**. Choosing the latter preserves the other saved version too. **Recover saved browser drafts** labels each copy with a version number, Conflict copy / Previous version marker, timestamp, filename, line count and a lyric snippet. A read-only preview shows its lyrics, cue times and uncommitted lines before opening; picking a copy leaves current edits unchanged. Older backups remain available as Saved copy. Undo can undo opening a recovery. Conflicts survive reload, and concurrent saves are serialized in browsers that support Web Locks. Preview paths have separate save keys; existing QA preview drafts migrate without deleting the old copy.
 
 Recovery copies contain text, settings and filenames in this browser, never media bytes. Clearing the current project keeps these recovery copies; clearing the site’s browser data removes them.
+
+Unchanged recovery copies keep their saved time across autosaves and reloads, including older browser drafts. Copies with missing or invalid timestamp metadata remain available and show **Original time unknown**. Taking over autosave preserves the other project’s original saved time when available.
 
 ### On a phone
 

@@ -1303,6 +1303,7 @@ function followPlayhead() {
 }
 
 function updatePlayhead() {
+  if (pendingAddLineOffer && video.currentTime !== pendingAddLineOffer.time) dismissAddLineOffer();
   const d = Math.max(duration(), 0.01);
   const cur = video.currentTime || 0;
   const playhead = $("playhead");
@@ -1633,26 +1634,37 @@ $("timelineNext").onclick = () => stepBlock(1);
 $("prevBlock").onclick = () => stepBlock(-1);
 $("nextBlock").onclick = () => stepBlock(1);
 
+let pendingAddLineOffer = null;
+function dismissAddLineOffer() {
+  pendingAddLineOffer = null;
+  $("addLineNotice").classList.add("hidden");
+  $("addLineNotice").replaceChildren();
+}
+for (const event of ["seeking", "play", "emptied"]) video.addEventListener(event, dismissAddLineOffer);
+
 $("addBlock").onclick = () => {
   const end = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : duration();
   const t = Math.max(0, Math.min(video.currentTime || 0, end));
   if (end - t < 1 - 1e-7) {
     const notice = $("addLineNotice"), start = Math.max(0, end - 2), revision = projectRevision;
+    const offer = { time: video.currentTime, revision };
+    pendingAddLineOffer = offer;
+    const currentOffer = () => pendingAddLineOffer === offer && video.currentTime === offer.time && projectRevision === offer.revision;
     const [candidate] = assignLanes([{ text: "New lyric line", start, end }, ...blocks.map(cue => ({ ...cue }))]);
     notice.classList.remove("hidden");
-    notice.innerHTML = `<p>${end - t < .01 ? "There is no room" : `Only ${(end - t).toFixed(2)} s remains`} after the playhead. No line was added. You can add a ${(end - start).toFixed(2)} s line ending at ${fmt(end)} in free lane ${candidate.lane + 1}, or move the playhead earlier.</p><button type="button" class="primary" id="addEndingLine">Add ${(end - start).toFixed(2)} s line in lane ${candidate.lane + 1}</button><button type="button" class="ghost" id="moveForNewLine">Move playhead to ${fmt(start)}</button><button type="button" class="ghost" id="cancelAddLine">Cancel</button>`;
+    notice.innerHTML = `<p>${end - t < .01 ? "There is no room" : `Only ${(end - t).toFixed(2)} s remains`} after the playhead. No line was added. You can add a ${(end - start).toFixed(2)} s line ending at ${fmt(end)} in free lane ${candidate.lane + 1}, or move the playhead earlier.</p><button type="button" class="primary" id="addEndingLine">Add ${fmt(start)}–${fmt(end)} (${(end - start).toFixed(2)} s) in lane ${candidate.lane + 1}</button><button type="button" class="ghost" id="moveForNewLine">Move playhead to ${fmt(start)}</button><button type="button" class="ghost" id="cancelAddLine">Cancel</button>`;
     $("addEndingLine").onclick = () => {
-      if (revision !== projectRevision) { notice.classList.add("hidden"); return status("The project changed. Click Add line again to choose its timing."); }
+      if (!currentOffer()) { dismissAddLineOffer(); return status("The playhead or project changed. Click Add line again to choose its timing."); }
       addNewLine(start, end);
     };
     $("moveForNewLine").onclick = () => {
-      notice.classList.add("hidden");
-      if (revision !== projectRevision) return status("The project changed. Click Add line again to choose its timing.");
+      if (!currentOffer()) { dismissAddLineOffer(); return status("The playhead or project changed. Click Add line again to choose its timing."); }
+      dismissAddLineOffer();
       if (!mediaFile) return status("Choose the media to move the playhead.");
       video.pause(); video.currentTime = start; updatePlayhead(); renderPreview();
       status(`Playhead moved to ${fmt(start)}. Click Add line when ready; no line was added.`);
     };
-    $("cancelAddLine").onclick = () => { notice.classList.add("hidden"); $("addBlock").focus(); };
+    $("cancelAddLine").onclick = () => { dismissAddLineOffer(); $("addBlock").focus(); };
     status("Not enough time remains for a readable caption. Choose an option beside Add line.");
     return;
   }
@@ -1660,7 +1672,7 @@ $("addBlock").onclick = () => {
 };
 
 function addNewLine(start, end) {
-  $("addLineNotice").classList.add("hidden");
+  dismissAddLineOffer();
   pushUndo();
   const block = { id: crypto.randomUUID(), text: "New lyric line", start, end };
   blocks.push(block);
@@ -2132,6 +2144,7 @@ $("projectFile").onchange = async e => {
 // is hidden or closed, so a reload or a closed tab does not lose work. The media file itself is
 // too large to store, so the user chooses it again.
 let lastAutosave = "";
+const recoverySavedTime = item => item.savedAt ? new Date(item.savedAt).toLocaleString() : "Original time unknown";
 function updateRecoveryControls() {
   $("storageNotice").classList.toggle("hidden", !sessionStore.conflict);
   const recoveries = sessionStore.recoveries(), select = $("recoveryDraft");
@@ -2142,7 +2155,7 @@ function updateRecoveryControls() {
     const kind = item.kind === "previous" ? "Previous version" : item.kind === "conflict" ? "Conflict copy" : "Saved copy";
     const cues = [item.data.blocks, item.data.manualDraft].filter(Array.isArray).flat();
     const snippet = shorten(cues.map(cue => cue?.text).filter(Boolean).join(" · ") || item.data.lyrics || "", 65);
-    option.textContent = `Version ${index + 1} · ${kind} · ${new Date(item.savedAt).toLocaleString()} — ${item.data.mediaName || "Untitled project"} — ${item.data.blocks?.length || 0} lines${snippet ? ` — ${snippet}` : ""}`;
+    option.textContent = `Version ${index + 1} · ${kind} · ${recoverySavedTime(item)} — ${item.data.mediaName || "Untitled project"} — ${item.data.blocks?.length || 0} lines${snippet ? ` — ${snippet}` : ""}`;
     select.appendChild(option);
   }
   if (recoveries.some(item => item.key === selectedKey)) select.value = selectedKey;
@@ -2155,7 +2168,7 @@ function previewRecovery() {
   if (!item) { preview.textContent = ""; return; }
   const describe = cue => `${fmt(cue?.start)}–${fmt(cue?.end)}  ${String(cue?.text ?? "")}`;
   const lines = key => Array.isArray(item.data[key]) ? item.data[key].map(describe) : [];
-  preview.textContent = [`Media: ${item.data.mediaName || "Untitled project"}`, `Saved: ${new Date(item.savedAt).toLocaleString()}`, `Copy: ${item.key.split(".recovery.").at(-1)}`, "", "Lyrics:", item.data.lyrics || "(none)", "", "Timed lines:", ...lines("blocks"), "", "Uncommitted lines:", ...lines("manualDraft")].join("\n");
+  preview.textContent = [`Media: ${item.data.mediaName || "Untitled project"}`, `Saved: ${recoverySavedTime(item)}`, `Copy: ${item.key.split(".recovery.").at(-1)}`, "", "Lyrics:", item.data.lyrics || "(none)", "", "Timed lines:", ...lines("blocks"), "", "Uncommitted lines:", ...lines("manualDraft")].join("\n");
 }
 $("recoveryDraft").onchange = previewRecovery;
 async function autosave(force = false) {
@@ -2299,7 +2312,7 @@ $("clearAll").onclick = () => {
   showFileInField($("vocals"), null);
   savedMediaName = "";
   renderAll();
-  $("addLineNotice").classList.add("hidden");
+  dismissAddLineOffer();
   status("Current project cleared. Saved browser recovery copies are kept. Press Undo to bring the project back.", 0);
   window.scrollTo({ top: 0, behavior: "smooth" });
 };

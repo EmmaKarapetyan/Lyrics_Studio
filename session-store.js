@@ -7,6 +7,15 @@ const payload = raw => {
   if (!raw) return null;
   try { const value = JSON.parse(raw); delete value._save; return JSON.stringify(value); } catch { return null; }
 };
+const timestamp = value => typeof value === "string" && Number.isFinite(Date.parse(value)) ? new Date(value).toISOString() : null;
+// Selection and envelope metadata do not make a new recovery version. Key order in
+// older saves is immaterial; cue order, text, timings and styles remain significant.
+const recoveryPayload = data => {
+  const { _save, manualSelected, ...project } = data;
+  const ordered = value => Array.isArray(value) ? value.map(ordered)
+    : value && typeof value === "object" ? Object.fromEntries(Object.keys(value).sort().map(key => [key, ordered(value[key])])) : value;
+  return JSON.stringify(ordered(project));
+};
 
 export class SessionStore {
   constructor(key, legacyKey = null) {
@@ -26,9 +35,17 @@ export class SessionStore {
       return JSON.parse(local || this.baseline || "null");
     } catch { return null; }
   }
-  preserve(json, id = this.writer, kind = "conflict") {
-    const value = { data: JSON.parse(json), savedAt: new Date().toISOString(), kind };
-    this.storage?.setItem(this.key + ".recovery." + id, JSON.stringify(value));
+  preserve(json, id = this.writer, kind = "conflict", savedAt = new Date().toISOString()) {
+    const data = JSON.parse(payload(json)), key = this.key + ".recovery." + id;
+    const copies = this.recoveries(), comparable = recoveryPayload(data), same = item => recoveryPayload(item.data) === comparable;
+    const existing = copies.find(item => item.key === key);
+    if (existing && same(existing)) {
+      if (existing.kind !== kind) this.storage?.setItem(key, JSON.stringify({ data: existing.data, savedAt: existing.savedAt, kind }));
+      return;
+    }
+    // A refresh creates a new writer, but must reuse an unchanged recovery copy.
+    if (copies.some(item => (!item.kind || item.kind === kind) && same(item))) return;
+    this.storage?.setItem(key, JSON.stringify({ data, savedAt: timestamp(savedAt), kind }));
   }
   observe(raw, json) {
     if (raw === this.baseline) return false;
@@ -42,12 +59,12 @@ export class SessionStore {
     const write = () => {
       try {
         if (!this.storage) throw Error("Browser storage is unavailable. Download a project to keep your work.");
-        const current = this.read();
+        const current = this.read(), currentPayload = payload(current);
         if (!force && (this.conflict || current !== this.baseline)) {
           this.conflict = true; this.preserve(json);
           return { conflict: true };
         }
-        if (force && current && payload(current) !== json) this.preserve(payload(current), crypto.randomUUID(), "previous");
+        if (force && currentPayload && currentPayload !== json) this.preserve(current, crypto.randomUUID(), "previous", timestamp(JSON.parse(current)._save?.savedAt));
         const envelope = { ...JSON.parse(json), _save: { writer: this.writer, revision: crypto.randomUUID(), savedAt: new Date().toISOString() } };
         const raw = JSON.stringify(envelope);
         this.storage.setItem(this.key, raw);
@@ -66,10 +83,10 @@ export class SessionStore {
         if (!key.startsWith(this.key + ".recovery.")) continue;
         try {
           const saved = JSON.parse(this.storage.getItem(key));
-          if (saved?.data && typeof saved.data === "object" && typeof saved.savedAt === "string") result.push({ key, ...saved });
+          if (saved?.data && typeof saved.data === "object" && !Array.isArray(saved.data)) result.push({ ...saved, key, savedAt: timestamp(saved.savedAt) });
         } catch { /* skip a damaged backup */ }
       }
     } catch { /* storage unavailable */ }
-    return result.sort((a, b) => b.savedAt.localeCompare(a.savedAt) || a.key.localeCompare(b.key));
+    return result.sort((a, b) => (b.savedAt || "").localeCompare(a.savedAt || "") || a.key.localeCompare(b.key));
   }
 }
