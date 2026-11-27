@@ -31,7 +31,9 @@ It is free and needs no account. Your video or song never leaves your device: th
 2. The first time, the browser downloads the timing model (about 300 MB) and shows the progress. After that it is kept, and later runs start right away.
 3. The AI listens to the whole song. The status line shows how far it is and about how many minutes are left. You can keep using the page, but leave the tab open.
 4. When it is done, all lines are on the timeline. If the status line says *"The AI was not sure about lines 12, 47…"*, those lines are orange on the timeline. Check them first.
-5. Play the video and fix any line that is off (step 3 below). An orange line turns back to normal when you change its times, or when you click **The times are right** in **Selected line**.
+AI timing supports Latin, Armenian and Cyrillic scripts. Unsupported or partly unsupported lines are flagged orange and use guessed timing; use Tap along for those lines.
+
+Play the video and fix any line that is off (step 3 below). An orange line turns back to normal when you change its times, or when you click **The times are right** in **Selected line**.
 
 For better results with AI-made songs: if your song tool (for example Suno) gives you the vocals as a separate file, open **Have the vocals as a separate file?** and choose it. The AI then listens to the voice only, and the video still uses the full song.
 
@@ -47,7 +49,7 @@ Good to know:
 - People press a little after they hear a line begin, so the app moves every press and every release 0.15 seconds earlier.
 - For a fast song, choose **Speed 0.75×** or **0.5×** in the bar. The times are still right for the song at normal speed.
 - During an instrumental break, just do not press. A line disappears when you let go, so the screen stays empty during the break.
-- **Stop** (or Esc) ends tapping early. The lines you tapped keep their new times; the remaining lines are placed after them.
+- **Stop** (or Esc) ends tapping early. The lines you tapped keep their new times; the remaining lines keep their exact earlier times, even if that creates overlaps.
 - **To redo only part of a song,** select the first line you want to redo (in **All lines** or on the timeline) and click **Tap along** again. The app asks whether to start from that line. If you choose OK, playback starts 3 seconds before that line and the lines before it stay as they are. Choose Cancel to start from the beginning.
 - If the Lyrics box and the lines on the timeline are different, Tap along starts over from the Lyrics box. It asks first.
 
@@ -76,14 +78,18 @@ To fix a line:
 - **Exact times:** in **Selected line**, type the start and end, or click **Start here** / **End here** at the current video position.
 - **Many lines at once:** **Edit lines** shows every line with its text, start and end, so you can type them in one list.
 - **Change the order:** in **Edit lines**, drag a line by its number, or click ▲ / ▼ next to it. The times stay in their places and the lines move: the moved line takes the times of its new place, and the lines it passes shift by one place. If the **Lyrics** box has the same lines, it gets the new order too, so Tap along still works.
+- **Stable timeline lanes:** drag vertically to change only the lane, horizontally to change only time, or diagonally to change both. Trimming preserves the lane. A red block previews a collision in the target lane; dropping there restores that cue’s original time and lane. Use an empty lane for overlapping cues. Other cues never move to make room. Lanes and cue IDs survive Save/Open and Undo/Redo.
+- **Fullscreen:** use the Fullscreen button inside the preview. It enlarges the picture and all captions together; Esc exits.
 - **Position on the screen:** drag the subtitle in the preview. A subtitle always stays inside the picture: lines break at the line width measured on the video itself, a subtitle that would stick out is moved in, and text taller than the picture is made smaller until it fits. The exported video looks the same as the preview.
+- **Position and font inheritance:** new cues use Global style X/Y and the global Noto Sans or Noto Serif font. Both include bundled Armenian fonts. In Global style, dragging a caption changes global X/Y. In Selected line, it creates a position override only for that cue. Use **Use global position and font** to reset those overrides. Old projects keep their saved per-cue coordinates, including 5–95% edge values.
+- **Simultaneous captions:** all active cues appear in preview, fullscreen and export. They are ordered by start time, then stable cue ID. When their visible rectangles collide, later cues stack above earlier ones, using space below if necessary. Saved positions and timeline lanes are unchanged.
 - **One line's text, size and width:** in **Selected line**.
 - **All lines at once:** in **Global style**, set the text size, text color, an outline and a background box. Each change shows at once in the preview. The text size is for every line: it also replaces a size you gave to a single line, so give a line its own size in **Selected line** after that. Settings that do nothing yet are greyed out (the outline color until the outline has a width, the box color and opacity until the box is on). **Reset to the default style** brings back white text, size 36, with no outline and no box, and **Undo** also takes back style changes.
 - **Split** (in **All lines**) cuts a line in two, **Delete line** (in **Selected line**) removes it, and **+ Add line** adds a new one at the playhead. **Undo** takes back any change. When you scroll down and the buttons at the top are out of sight, **Undo** and **Redo** also float in the bottom-right corner of the screen.
 
 ### 4. Export the video
 
-Click **Export High Quality Video**. The browser plays the whole song once while it records, then writes the MP4 and downloads it. Keep the tab open and visible until the download starts. The file keeps the size of your video, or becomes 1920×1080 for a song without video.
+Click **Export High Quality Video**. The browser renders frames at exact source timestamps, then adds the original audio and downloads the MP4. Keep the tab open until the download starts. Export currently requires Chrome or Edge with WebCodecs; rendering and conversion speed depend on video size and your computer. The file keeps the size of your video, or becomes 1920×1080 for a song without video. Source and editing controls are locked for the job; **Cancel export** releases them. Rendering begins at source time zero, including captions shorter than 250 ms. Fonts finish loading before rendering.
 
 ### Start a new video
 
@@ -91,7 +97,7 @@ Click **Clear everything** at the bottom of the page. It removes the video or so
 
 ### Your work is saved
 
-Everything except the video file is saved in the browser automatically. If you close the tab, open the page again and choose the same video to continue. To move your work to another device, use **Save project** and **Open project**.
+Everything except the video file, including uncommitted Split evenly drafts, is saved in the browser automatically and included in Save project. If you close the tab, open the page again and choose the same video to continue. To move your work to another device, use **Save project** and **Open project**.
 
 ### On a phone
 
@@ -118,7 +124,7 @@ Everything except the video file is saved in the browser automatically. If you c
 
 - **AI timing is forced alignment, not transcription.** The lyrics are already known, so the app only has to find *when* each letter is sung. [Meta's MMS aligner](https://huggingface.co/onnx-community/mms-300m-1130-forced-aligner-ONNX) (wav2vec2, trained on more than 1000 languages) runs in the browser with [transformers.js](https://github.com/huggingface/transformers.js) and gives, for every 20 ms of audio, the probability of each Latin letter. The lyrics are written in Latin letters (Armenian and Cyrillic letters by how they sound), and a CTC Viterbi alignment finds the most likely timing of exactly those letters (`align.js`).
 - **Why not Whisper:** the first version transcribed the song with Whisper and then matched the words to the lyrics. On Armenian songs Whisper recognised too little for any line to match, so every line fell back to an even split.
-- **Export:** each frame of the video and its subtitle is drawn on a canvas and recorded with MediaRecorder as H.264. [FFmpeg compiled to WebAssembly](https://github.com/ffmpegwasm/ffmpeg.wasm) then adds the sound from the original file and writes the MP4, which takes seconds. Browsers that can only record WebM (Firefox) need a full conversion, which is much slower.
+- **Export:** canvas frames and all active captions are rendered on a fixed 30 fps source clock. WebCodecs encodes VP8 frames with explicit IVF timestamps (`frame-encoder.js`), so playback startup cannot shift the picture or captions. [FFmpeg compiled to WebAssembly](https://github.com/ffmpegwasm/ffmpeg.wasm) converts the picture to H.264 and adds audio from the original file. The final output is trimmed to source duration. Queues are bounded; cancel stops the encoder or converter. Browsers without the required VideoEncoder support get a clear compatibility message.
 - **Code:** `index.html` (layout), `styles.css`, `app.js` (the editor), `align.js` (romanization and CTC alignment) and `aligner-worker.js` (runs the AI model in a background thread). There is no build step and no server code.
 
 ## Run it locally
@@ -133,7 +139,29 @@ Then open `http://localhost:8765`.
 
 To try it on a phone on the same Wi-Fi network, start the server with `--bind 0.0.0.0` and open `http://<your computer's IP address>:8765` on the phone. If the phone cannot connect, allow Python through the Windows Firewall.
 
-Every push to `main` publishes the site with GitHub Pages (see `.github/workflows/pages.yml`). The workflow adds the commit to the address of each file (`app.js?v=…`), so a normal refresh loads a new release straight away.
+## QA branch and preview
+
+The fixes are on `fix/qa-v2`. The public editor remains sourced from `main` at the original address. The preview workflow publishes both in one Pages artifact:
+
+- Public editor: https://emmakarapetyan.github.io/Lyrics_Studio/
+- QA editor: https://emmakarapetyan.github.io/Lyrics_Studio/preview/qa-v2/
+- Candidate source: https://github.com/EmmaKarapetyan/Lyrics_Studio/tree/fix/qa-v2
+
+The preview has a revision banner and its own browser autosave key, so testing there does not overwrite production autosaves. Open an existing project JSON in the preview and choose its media again. Cue timings beyond the currently attached media are preserved and produce a mismatch notice.
+
+Pushes to `fix/qa-v2` rebuild the root from `main` and refresh only the preview candidate. The Pages environment must permit deployment from `fix/qa-v2` as well as `main`. Until the workflow is merged, a later push to the old `main` workflow can remove the preview directory; pushing the QA branch again restores it. Cache versions cover all JavaScript modules.
+
+### Regression checks
+
+Run the browser tests with Python 3 and a ChromeDriver matching your Chrome installation:
+
+```text
+python tests/browser_regressions.py --driver /path/to/chromedriver --mp4
+```
+
+The suite uses only Python’s standard library, an isolated Chrome profile and generated media. It covers saved timing/coordinate migration, lane dragging and collisions, overlap rendering, complete undo/redo, blank lyrics import, draft save/reload, global inheritance and dragging, untapped cue preservation, script flags, minute rollover, keyboard focus, Play line, adding at EOF, stale AI results, fullscreen, encoded opening/overlap frames, export cancellation/source locking, and unreadable media recovery. `--mp4` also downloads FFmpeg WASM and checks the final MP4’s dimensions, duration, audio and sampled caption frames. Generated files stay in ignored `tests/.artifacts/`.
+
+For the next independent QA pass, repeat the original 18 report scenarios on the preview, including real Armenian singing, portrait/landscape exports, boundary frames near 4 and 8 seconds, very short media, and source-change attempts during each export stage. Long/4K projects, physical touch devices, Safari and Firefox still need independent testing.
 
 ## License
 

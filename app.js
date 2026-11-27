@@ -1,15 +1,17 @@
+import { encodeFrames } from "./frame-encoder.js";
 // Lyrics Studio: a browser-only editor for timed lyrics.
 //
 // Everything runs on the user's device:
 // - AI timing: forced alignment of the known lyrics with Meta's MMS model (transformers.js,
 //   WebAssembly) in a background thread, see aligner-worker.js and align.js
 // - the timeline editor
-// - video export: the video and the subtitles are drawn on a canvas and recorded with
-//   MediaRecorder, then converted to MP4 with FFmpeg compiled to WebAssembly
+// - video export: frames and captions share explicit timestamps through WebCodecs;
+//   FFmpeg compiled to WebAssembly adds the original audio and writes the MP4
 
+import { captionLayouts, assignLanes, overlaps, positionOf, fontOf, FONT_FAMILIES } from "./caption-layout.js";
 import { tokenizeLines, ctcAlign, lineConfidence } from "./align.js";
 
-const STORAGE_KEY = "lyricsStudio.session.v1";
+const STORAGE_KEY = `lyricsStudio.session.v1${location.pathname.includes("/preview/") ? ".qa-preview" : ""}`;
 const STEPS_HIDDEN_KEY = "lyricsStudio.stepsHidden";
 // Size of the exported video when the source is an audio file (lyrics on a black background)
 const AUDIO_EXPORT_WIDTH = 1920, AUDIO_EXPORT_HEIGHT = 1080;
@@ -28,9 +30,10 @@ let selectionOverride = -1, selectionToken = 0;
 let drag = null;
 let timelineScale = 60; // pixels per second
 let mediaFile = null, mediaUrl = null;
+let projectRevision = 0, aiBusy = false, exportController = null, linePlaybackEnd = null;
 let savedMediaName = ""; // file name from a restored session or project, shown as a reminder
 let manualDraft = [], manualSelected = -1;
-const style = { size: 36, color: "#ffffff", outline: "#000000", outlineWidth: 0, box: false, boxColor: "#000000", boxOpacity: 0.35 };
+const style = { x: 50, y: 86, font: "sans", size: 36, color: "#ffffff", outline: "#000000", outlineWidth: 0, box: false, boxColor: "#000000", boxOpacity: 0.35 };
 const DEFAULT_STYLE = Object.freeze({ ...style });
 
 const $ = id => document.getElementById(id);
@@ -41,7 +44,10 @@ const timelineBox = document.querySelector(".timeline");
 // Small helpers
 // ---------------------------------------------------------------------------
 
-const fmt = t => { t = Math.max(0, Number(t) || 0); return `${String(Math.floor(t / 60)).padStart(2, "0")}:${(t % 60).toFixed(2).padStart(5, "0")}`; };
+const fmt = t => {
+  const ticks = Math.round(Math.max(0, Number(t) || 0) * 100);
+  return `${String(Math.floor(ticks / 6000)).padStart(2, "0")}:${String(Math.floor(ticks / 100) % 60).padStart(2, "0")}.${String(ticks % 100).padStart(2, "0")}`;
+};
 
 // The lyric lines from the Lyrics box. Section tags such as "[Chorus]" (common in lyrics from AI
 // song tools) are not sung, so they are skipped.
@@ -64,59 +70,43 @@ function status(text, percent = null) {
 
 // Length of the song: the media duration, or the end of the last line if no media is loaded yet.
 function duration() {
-  if (Number.isFinite(video.duration) && video.duration > 0) return video.duration;
   const ends = blocks.map(b => b.end).filter(Number.isFinite);
-  return ends.length ? Math.max(...ends) : 60;
+  return Math.max(Number.isFinite(video.duration) ? video.duration : 0, ...ends, 0) || 60;
 }
 
 function clampBlock(b) {
-  const d = Math.max(.2, duration());
-  const start = Number.isFinite(b.start) ? Number(b.start) : 0;
-  const end = Number.isFinite(b.end) ? Number(b.end) : start + 1.5;
-  b.start = Math.min(d, Math.max(0, start));
-  b.end = Math.min(d, Math.max(b.start + 0.05, end));
-  if (b.end <= b.start) b.end = Math.min(d, b.start + 0.05);
-  b.x = Number.isFinite(b.x) ? Number(b.x) : 50;
-  b.y = Number.isFinite(b.y) ? Number(b.y) : 86;
-  b.x = Math.min(85, Math.max(15, b.x));
-  b.y = Math.min(88, Math.max(12, b.y));
-}
-
-// Sorts the lines by time and removes overlaps, keeping every line at least a short moment long.
-function normalizeBlocks() {
-  if (!blocks.length) return;
-  blocks.sort((a, b) => a.start - b.start);
-  const d = Math.max(.2, duration()), minimum = .15;
-  for (let i = 0; i < blocks.length; i++) {
-    const b = blocks[i], previous = blocks[i - 1];
-    b.start = Math.max(0, Math.min(d, Number(b.start) || 0));
-    if (previous && b.start < previous.end) b.start = previous.end;
-    if (!Number.isFinite(b.end) || b.end <= b.start) b.end = Math.min(d, b.start + minimum);
-    const next = blocks[i + 1];
-    if (next && b.end > next.start) {
-      b.end = Math.max(b.start + minimum * .6, Math.min(d, next.start - .02));
-    }
-    b.end = Math.min(d, Math.max(b.start + minimum * .6, b.end));
-    clampBlock(b);
+  b.start = Math.max(0, Number.isFinite(b.start) ? b.start : 0);
+  b.end = Math.max(b.start + .05, Number.isFinite(b.end) ? b.end : b.start + 1.5);
+  for (const key of ["x", "y"]) {
+    if (Number.isFinite(b[key])) b[key] = Math.min(95, Math.max(5, b[key]));
+    else delete b[key];
   }
 }
 
-// Turns lines from a project file or the autosave into valid blocks. Unlike clampBlock it does not
-// limit the times to the current media, because the song may not be loaded yet.
+// Validation preserves overlaps, saved order and canonical times, even with shorter media.
+function normalizeBlocks() { blocks.forEach(clampBlock); assignLanes(blocks); }
+
 function sanitizeBlocks(list) {
   if (!Array.isArray(list)) return [];
-  const number = value => (value === null || value === "" || value === undefined ? NaN : Number(value));
-  return list.filter(b => b && typeof b === "object").map(b => {
-    const start = Math.max(0, number(b.start) || 0);
-    const end = number(b.end) > start ? number(b.end) : start + 1.5;
-    const x = Number.isFinite(number(b.x)) ? number(b.x) : 50;
-    const y = Number.isFinite(number(b.y)) ? number(b.y) : 86;
-    const block = { text: String(b.text ?? ""), start, end, x: Math.min(85, Math.max(15, x)), y: Math.min(88, Math.max(12, y)) };
-    if (Number.isFinite(number(b.size))) block.size = Math.min(160, Math.max(12, number(b.size)));
-    if (Number.isFinite(number(b.width))) block.width = Math.min(100, Math.max(20, number(b.width)));
-    if (b.unsure === true) block.unsure = true;
-    return block;
-  });
+  return assignLanes(list.filter(b => b && typeof b === "object").map(source => {
+    const b = { text: String(source.text ?? ""), start: Number(source.start), end: Number(source.end) };
+    for (const key of ["x", "y", "size", "width"]) {
+      if (typeof source[key] === "number" && Number.isFinite(source[key])) b[key] = source[key];
+    }
+    clampBlock(b);
+    if (b.size !== undefined) b.size = Math.min(160, Math.max(12, b.size));
+    if (b.width !== undefined) b.width = Math.min(100, Math.max(20, b.width));
+    if (source.font in FONT_FAMILIES) b.font = source.font;
+    if (typeof source.id === "string") b.id = source.id;
+    if (Number.isInteger(source.lane) && source.lane >= 0) b.lane = Math.min(source.lane, 1000);
+    if (source.unsure === true) b.unsure = true;
+    return b;
+  }));
+}
+
+function mismatchWarning() {
+  return Number.isFinite(video.duration) && blocks.some(b => b.end > video.duration + .01)
+    ? " Some cue times exceed this media's length. Saved times were preserved; attach the intended source." : "";
 }
 
 function escapeHtml(s) { return String(s).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;").replaceAll("'", "&#39;"); }
@@ -134,9 +124,10 @@ function hexToRgb(hex) {
 
 // Every change to the lines or to the Global style first saves the previous state here, so it can be undone.
 const undoStack = [], redoStack = [];
-const snapshot = () => JSON.stringify({ blocks, style });
+const snapshot = () => JSON.stringify({ blocks, style, lyrics: lyrics.value, savedMediaName, manualDraft, manualSelected, selected });
 
 function pushUndo(state = snapshot()) {
+  projectRevision++;
   if (undoStack.at(-1) === state) return;
   undoStack.push(state);
   if (undoStack.length > 100) undoStack.shift();
@@ -146,7 +137,14 @@ function pushUndo(state = snapshot()) {
 
 function restoreBlocks(state) {
   const saved = JSON.parse(state);
+  projectRevision++;
   blocks = saved.blocks;
+  if (typeof saved.lyrics === "string") lyrics.value = saved.lyrics;
+  if (typeof saved.savedMediaName === "string") savedMediaName = saved.savedMediaName;
+  manualDraft = saved.manualDraft || [];
+  manualSelected = saved.manualSelected ?? -1;
+  selected = saved.selected ?? -1;
+  renderManualDraft();
   applyStyle(saved.style);
   if (saved.page) restorePage(saved.page); // a step saved by Clear (see pageSnapshot)
   if (selected >= blocks.length) selected = blocks.length - 1;
@@ -192,10 +190,11 @@ new IntersectionObserver(([entry]) => $("floatUndo").classList.toggle("hidden", 
 // step on the first change, so one Undo reverts the whole edit of that field.
 let fieldSnapshot = null;
 document.addEventListener("focusin", e => {
-  fieldSnapshot = e.target.matches?.("input, textarea") && e.target.closest("#inspector, #editBlockList") ? snapshot() : null;
+  fieldSnapshot = e.target.matches?.("input, textarea") && e.target.closest("#inspector, #editBlockList, #manualEditor, #lyrics") ? snapshot() : null;
 });
 document.addEventListener("input", e => {
-  if (fieldSnapshot && e.target.closest?.("#inspector, #editBlockList")) {
+  if (e.target.closest?.("#inspector, #editBlockList, #manualEditor, #lyrics, #stylePanel")) projectRevision++;
+  if (fieldSnapshot && e.target.closest?.("#inspector, #editBlockList, #manualEditor, #lyrics")) {
     pushUndo(fieldSnapshot);
     fieldSnapshot = null;
   }
@@ -224,6 +223,11 @@ $("vocals").onchange = () => {
 };
 
 function loadMedia(file) {
+  if (exportController) return status("Cancel the export before changing the source.");
+  projectRevision++;
+  linePlaybackEnd = null;
+  if (tap) finishTapAlong(false);
+  const expectedName = savedMediaName;
   // A vocals file from the previous song would time the wrong song.
   const clearedVocals = Boolean(vocalsFile);
   if (clearedVocals) {
@@ -244,17 +248,18 @@ function loadMedia(file) {
   status(`Loading ${file.name}...`);
   video.onloadedmetadata = () => {
     $("videoWrap").style.aspectRatio = video.videoWidth ? "auto" : "16 / 9";
-    blocks.forEach(clampBlock);
     renderAll();
     status((blocks.length
       ? `${file.name} is ready. Your ${blocks.length} lines are on the timeline.`
       : `${file.name} is ready (${fmt(video.duration)}). Paste the lyrics, then time them.`)
-      + (clearedVocals ? " The vocals-only file was cleared because the song changed." : ""));
+      + (clearedVocals ? " The vocals-only file was cleared because the song changed." : "")
+      + (expectedName && expectedName !== file.name ? ` Previously expected "${expectedName}".` : "") + mismatchWarning());
   };
   video.onerror = () => status(`This browser cannot play ${file.name}. Try an MP4 video or an MP3 song.`, 0);
 }
 
 video.ontimeupdate = () => {
+  checkLinePlayback();
   renderPreview();
   updatePlayhead();
 };
@@ -263,6 +268,7 @@ video.ontimeupdate = () => {
 // subtitle changes exactly on time, which matters when checking the timing.
 function playbackLoop() {
   if (video.paused || video.ended) return;
+  checkLinePlayback();
   // While a line is held in Tap along, it stays on screen until the button is released.
   if (tap?.holding) blocks[tap.order[tap.position]].end = video.currentTime + 0.05;
   renderPreview();
@@ -277,7 +283,14 @@ function playVideo() {
   video.play().catch(err => status(`Playback could not start: ${err.message}`));
 }
 
+function checkLinePlayback() {
+  if (linePlaybackEnd !== null && video.currentTime >= linePlaybackEnd) {
+    const end = linePlaybackEnd; linePlaybackEnd = null; video.pause(); video.currentTime = end;
+  }
+}
+
 function togglePlay() {
+  linePlaybackEnd = null;
   if (!video.src) return status("Choose a video or audio file first.");
   if (video.paused) playVideo(); else video.pause();
 }
@@ -311,8 +324,7 @@ function createEvenlyTimedBlocks(lineTexts) {
     text,
     start: index * slice,
     end: index === lineTexts.length - 1 ? total : (index + 1) * slice,
-    x: 50,
-    y: 86
+    id: crypto.randomUUID(), lane: 0
   }));
 }
 
@@ -364,6 +376,7 @@ function renderManualDraft() {
   // Keeps the lines up to the selected one and splits the remaining time evenly among the rest.
   $("refreshManualTiming").onclick = () => {
     if (manualSelected < 0 || manualSelected >= manualDraft.length - 1) return;
+    pushUndo();
     correctManualTiming(0);
     const start = manualDraft[manualSelected].end;
     const remaining = manualDraft.length - manualSelected - 1;
@@ -399,6 +412,7 @@ $("manualTiming").onclick = () => {
   if (!Number.isFinite(video.duration) || video.duration <= 0) return status("Wait a moment until the file has loaded, then try again.");
   if (!confirmReplace()) return;
   try {
+    pushUndo();
     manualDraft = createEvenlyTimedBlocks(lineTexts);
     manualSelected = -1;
     renderManualDraft();
@@ -495,19 +509,10 @@ function finishTapAlong(completed) {
   if (!tap) return;
   if (tap.holding) tapUp();
   if (!tap) return; // tapUp finished the last line
-  const { order, position: timed } = tap;
+  const { position: timed } = tap;
   tap = null;
-  // Lines that were not tapped must stay after the tapped ones. If their earlier times are in the
-  // way, share the rest of the song evenly between them.
-  const rest = order.slice(timed);
-  const lastEnd = timed > 0 ? blocks[order[timed - 1]].end : 0;
-  if (rest.length && blocks[rest[0]].start < lastEnd) {
-    const slice = Math.max(0.3, (duration() - lastEnd) / rest.length);
-    rest.forEach((index, k) => {
-      blocks[index].start = lastEnd + k * slice;
-      blocks[index].end = lastEnd + (k + 1) * slice;
-    });
-  }
+  // Untapped cues retain their exact times, including any resulting overlaps.
+
   video.pause();
   video.playbackRate = 1;
   document.body.classList.remove("tapping");
@@ -542,75 +547,37 @@ function activeBlock() {
   return blocks.findIndex((b, index) => isShown(index) && video.currentTime >= b.start && video.currentTime < b.end);
 }
 
+const measureContext = document.createElement("canvas").getContext("2d");
 function renderPreview() {
   const i = activeBlock();
-
-  const selectedIsActive = selected >= 0 && blocks[selected] && isShown(selected) &&
-    video.currentTime >= blocks[selected].start - 0.01 && video.currentTime <= blocks[selected].end + 0.01;
-  if (selectionOverride >= 0 && blocks[selectionOverride]) {
-    selected = selectionOverride;
-  } else if (!selectedIsActive && i >= 0) {
-    selected = i;
-    renderInspector();
-    renderBlocks();
-    markSelectedClip();
+  if (!exportController && selectionOverride >= 0 && blocks[selectionOverride]) selected = selectionOverride;
+  else if (!exportController && i >= 0 && !(blocks[selected] && isShown(selected) && video.currentTime >= blocks[selected].start && video.currentTime < blocks[selected].end)) {
+    selected = i; renderInspector(); renderBlocks(); markSelectedClip();
   }
-
   const active = blocks.filter((b, index) => isShown(index) && video.currentTime >= b.start && video.currentTime < b.end);
-
-  if (!active.length) {
-    overlay.classList.add("hidden");
-    return;
-  }
-
-  const selectedBlock = blocks[selected];
-  const selectedIsVisible = selectedBlock && isShown(selected) &&
-    video.currentTime >= selectedBlock.start - 0.01 && video.currentTime <= selectedBlock.end + 0.01;
-  const b = selectedIsVisible ? selectedBlock : active[0];
-  if (selectionOverride < 0 && b !== blocks[selected]) {
-    selected = blocks.indexOf(b);
-    renderInspector();
-    renderBlocks();
-    markSelectedClip();
-  }
-  const wrap = $("videoWrap").getBoundingClientRect();
-  const mediaBounds = getMediaBounds();
-  const left = mediaBounds.left - wrap.left, top = mediaBounds.top - wrap.top, isSelected = selected >= 0 && b === blocks[selected];
-  // While the video plays this runs on every frame. When nothing the subtitle depends on has changed
-  // since the last time, it is already right, and measuring it again would only cost time.
-  const key = JSON.stringify([b.text, b.size, b.width, b.x, b.y, style, left, top, mediaBounds.width, mediaBounds.height, isSelected]);
-  if (key === shownKey && !overlay.classList.contains("hidden")) return;
+  const bounds = getMediaBounds(), wrap = $("videoWrap").getBoundingClientRect();
+  const key = JSON.stringify([active, style, bounds.width, bounds.height, bounds.left - wrap.left, bounds.top - wrap.top, selected]);
+  if (key === shownKey) return;
   shownKey = key;
-
-  overlay.textContent = b.text;
-  overlay.style.fontSize = (b.size ?? style.size) + "px";
-  // Lines break at the width set for the line, measured on the picture itself, as in the exported
-  // video (a portrait video is much narrower than the preview area). The box padding comes on top.
-  overlay.style.maxWidth = `${(b.width ?? 80) / 100 * mediaBounds.width + (style.box ? 24 : 0)}px`;
-  overlay.style.color = style.color;
-  overlay.style.webkitTextStroke = `${style.outlineWidth * 2}px ${style.outline}`;
-  overlay.style.paintOrder = "stroke fill"; // the outline goes behind the letters, as in the exported video
-
-  const boxBackground = style.box ? `rgba(${hexToRgb(style.boxColor)}, ${style.boxOpacity})` : "transparent";
-  overlay.style.background = boxBackground;
-  overlay.style.padding = style.box ? "6px 12px" : "0";
-  overlay.style.boxShadow = style.box ? `0 0 0 1px ${style.boxColor}66 inset` : "none";
-
-  overlay.classList.remove("hidden");
-  overlay.classList.toggle("selected", isSelected);
-  // The whole subtitle stays inside the picture, also when the text is big or has many lines. A subtitle
-  // taller than the picture gets a smaller font until it fits, the same way as in the exported video.
-  const margin = mediaBounds.height * SUBTITLE_MARGIN;
-  let fontSize = b.size ?? style.size;
-  while (overlay.offsetHeight > mediaBounds.height - margin * 2 && fontSize > 8) {
-    fontSize *= 0.9;
-    overlay.style.fontSize = `${fontSize}px`;
+  overlay.replaceChildren();
+  const layouts = captionLayouts(measureContext, active, style, bounds.width, bounds.height);
+  for (const layout of layouts) {
+    const node = document.createElement("div"), b = layout.cue;
+    node.className = "subtitle-overlay" + (blocks[selected] === b ? " selected" : "");
+    node.dataset.cueId = b.id;
+    node.textContent = layout.lines.join("\n");
+    Object.assign(node.style, {
+      left: `${bounds.left - wrap.left + layout.x}px`, top: `${bounds.top - wrap.top + layout.y}px`,
+      font: `800 ${layout.size}px/1.2 ${layout.family}`, width: `${layout.boxWidth}px`, maxWidth: "none",
+      padding: `${layout.padY}px ${layout.padX}px`, color: style.color,
+      whiteSpace: "pre", textShadow: "none", borderRadius: "0",
+      webkitTextStroke: `${style.outlineWidth * 2}px ${style.outline}`, paintOrder: "stroke fill",
+      background: style.box ? `rgba(${hexToRgb(style.boxColor)}, ${style.boxOpacity})` : "transparent"
+    });
+    node.dataset.x = layout.x / bounds.width * 100;
+    node.dataset.y = layout.y / bounds.height * 100;
+    overlay.appendChild(node);
   }
-  const x = keepInside(left + (b.x / 100) * mediaBounds.width, overlay.offsetWidth, left, mediaBounds.width, margin);
-  const y = keepInside(top + (b.y / 100) * mediaBounds.height, overlay.offsetHeight, top, mediaBounds.height, margin);
-  overlay.style.left = `${x}px`;
-  overlay.style.top = `${y}px`;
-  shownPosition = { x: (x - left) / mediaBounds.width * 100, y: (y - top) / mediaBounds.height * 100 };
 }
 
 // The area inside the preview that the video picture really covers (without black bars).
@@ -641,34 +608,34 @@ function getMediaBounds() {
   return wrap;
 }
 
-// Dragging the subtitle in the preview moves the selected line. The drag starts from where the
-// subtitle is shown, which can differ from its saved place when it was kept inside the picture.
-let shownPosition = null, shownKey = "";
+// Capture on the persistent layer so a preview redraw cannot interrupt the drag.
+let shownKey = "";
 overlay.onpointerdown = e => {
-  if (selected < 0) return;
+  if (exportController) return;
+  const node = e.target.closest("[data-cue-id]");
+  if (!node || !["selected", "style"].includes(activeTab)) return;
+  const index = blocks.findIndex(b => b.id === node.dataset.cueId);
+  if (index < 0) return;
   e.preventDefault();
-  const from = shownPosition || blocks[selected];
-  drag = { type: "position", startX: e.clientX, startY: e.clientY, x: from.x, y: from.y, moved: false, undo: snapshot() };
-  overlay.setPointerCapture(e.pointerId);
+  selected = index;
+  const from = activeTab === "style" ? style : positionOf(blocks[index], style);
+  drag = { type: "position", index, global: activeTab === "style", startX: e.clientX, startY: e.clientY, x: from.x, y: from.y, moved: false, undo: snapshot() };
+  try { overlay.setPointerCapture(e.pointerId); } catch { /* pointer already released */ }
 };
-
 overlay.onpointermove = e => {
   if (!drag || drag.type !== "position") return;
   if (!drag.moved) {
-    drag.moved = true;
-    pushUndo(drag.undo);
+    if (Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY) < 3) return;
+    drag.moved = true; pushUndo(drag.undo);
   }
-  const r = getMediaBounds();
-  blocks[selected].x = drag.x + ((e.clientX - drag.startX) / r.width) * 100;
-  blocks[selected].y = drag.y + ((e.clientY - drag.startY) / r.height) * 100;
-  clampBlock(blocks[selected]);
-  renderPreview();
-  renderInspector();
+  const r = getMediaBounds(), target = drag.global ? style : blocks[drag.index];
+  target.x = Math.min(95, Math.max(5, drag.x + (e.clientX - drag.startX) / r.width * 100));
+  target.y = Math.min(95, Math.max(5, drag.y + (e.clientY - drag.startY) / r.height * 100));
+  if (drag.global) syncStyleInputs();
+  renderPreview(); renderInspector();
 };
+overlay.onpointerup = overlay.onpointercancel = () => { if (drag?.type === "position") { drag = null; autosave(); } };
 
-overlay.onpointerup = overlay.onpointercancel = () => {
-  if (drag?.type === "position") drag = null;
-};
 
 // ---------------------------------------------------------------------------
 // Time with AI: forced alignment of the known lyrics (see align.js)
@@ -760,7 +727,8 @@ async function extractMono16k(file) {
     ffmpegJob = null;
     const inputName = "timing-source" + (file.name.match(/\.[a-z0-9]+$/i)?.[0] || ".mp4");
     await encoder.writeFile(inputName, new Uint8Array(await file.arrayBuffer()));
-    await encoder.exec(["-y", "-i", inputName, "-vn", "-ac", "1", "-ar", "16000", "-f", "f32le", "timing-audio.pcm"]);
+    const code = await encoder.exec(["-y", "-i", inputName, "-vn", "-ac", "1", "-ar", "16000", "-f", "f32le", "timing-audio.pcm"]);
+    if (code !== 0) throw Error("The audio could not be decoded.");
     const data = await encoder.readFile("timing-audio.pcm");
     if (typeof data === "string" || !data.length) throw Error("The selected file has no audio track that can be read.");
     return new Float32Array(data.buffer.slice(data.byteOffset, data.byteOffset + Math.floor(data.byteLength / 4) * 4));
@@ -783,7 +751,7 @@ function linesFromSpans(lines, ranges, spans, secondsPerFrame) {
     const start = Math.max(previousEnd, b.start - LEAD);
     let end = Math.min(nextShown, b.end + TAIL);
     if (nextShown - end < GAP_CLOSE) end = nextShown;
-    result.push({ text: b.text, start, end: Math.max(end, start + 0.3), x: 50, y: 86 });
+    result.push({ id: crypto.randomUUID(), text: b.text, start, end: Math.max(end, start + 0.3) });
   });
   return result;
 }
@@ -792,25 +760,28 @@ $("generate").onclick = async () => {
   if (!mediaFile) return status("Choose a video or audio file first.");
   const lines = lyricLines();
   if (!lines.length) return status("Paste the lyrics first.");
-  const { tokens, ranges } = tokenizeLines(lines);
-  if (!tokens.length) return status("The lyrics have no letters that can be timed.");
+  const { tokens, ranges, unsupported } = tokenizeLines(lines);
+  if (!tokens.length) return status("AI timing supports Latin, Armenian and Cyrillic letters. Use Tap along or Split evenly for these lyrics.");
   if (!confirmReplace()) return;
   setTimingButtonsDisabled(true);
+  aiBusy = true;
+  const revision = projectRevision, inputLyrics = lyrics.value, inputFile = vocalsFile || mediaFile;
+  const stale = () => revision !== projectRevision || inputLyrics !== lyrics.value || inputFile !== (vocalsFile || mediaFile);
 
   try {
     await loadAligner();
-    if (video.src && video.readyState < 1) {
-      await new Promise(resolve => video.addEventListener("loadedmetadata", resolve, { once: true }));
-    }
-    const pcm = await extractMono16k(vocalsFile || mediaFile);
+    if (stale()) return status("AI result discarded because the source or project changed.");
+    await waitForMedia(video, "loadedmetadata", () => video.readyState >= 1);
+    const pcm = await extractMono16k(inputFile);
     const { logProbs, frames, vocabSize, secondsPerFrame } = await letterProbabilities(pcm);
 
     status("Finding when each line is sung...", 92);
     await new Promise(resolve => setTimeout(resolve, 30)); // let the status message appear
+    if (stale()) return status("AI result discarded because the source or lyrics changed.");
     const spans = ctcAlign(logProbs, frames, vocabSize, tokens);
     const newBlocks = linesFromSpans(lines, ranges, spans, secondsPerFrame);
     const doubtful = lines.map((_, i) => i)
-      .filter(i => ranges[i] && lineConfidence(logProbs, vocabSize, tokens, spans, ranges[i]) < DOUBTFUL_CONFIDENCE)
+      .filter(i => unsupported[i] || !ranges[i] || lineConfidence(logProbs, vocabSize, tokens, spans, ranges[i]) < DOUBTFUL_CONFIDENCE)
       .map(i => i + 1);
 
     doubtful.forEach(n => { newBlocks[n - 1].unsure = true; });
@@ -828,6 +799,7 @@ $("generate").onclick = async () => {
     console.error(err);
     status(`Error: ${err.message}`, 0);
   } finally {
+    aiBusy = false;
     setTimingButtonsDisabled(false);
   }
 };
@@ -842,7 +814,7 @@ function renderInspector() {
   const unsureNote = b.unsure
     ? '<div class="unsure-note">The AI was not sure about this line. Play it, and fix the times if they are off.<br><button type="button" class="ghost" id="markRight">The times are right</button></div>'
     : "";
-  box.innerHTML = `${unsureNote}<div class="field"><label for="editText">Text</label><textarea id="editText" class="lyrics" style="height:70px">${escapeHtml(b.text)}</textarea></div><div class="editor-row"><label>Text size<input id="editSize" type="number" min="12" max="160" value="${b.size ?? style.size}"></label><label>Line width (%)<input id="editWidth" type="number" min="20" max="100" value="${b.width ?? 80}"></label></div><div class="editor-row" style="margin-top:8px"><label>Start (s)<input id="editStart" type="number" step=".01" value="${b.start.toFixed(2)}"></label><label>End (s)<input id="editEnd" type="number" step=".01" value="${b.end.toFixed(2)}"></label></div><div class="row" style="margin-top:8px"><button type="button" class="ghost" id="setStart">Start here</button><button type="button" class="ghost" id="setEnd">End here</button></div><div class="hint" style="margin-top:5px">"Here" means the current video position.</div><div class="field" style="margin-top:14px"><label>Position <span class="hint">X ${Math.round(b.x)}% · Y ${Math.round(b.y)}%</span></label><input id="posX" class="range" type="range" min="5" max="95" value="${b.x}" aria-label="Horizontal position"><input id="posY" class="range" type="range" min="5" max="95" value="${b.y}" aria-label="Vertical position"></div><button type="button" class="danger" id="deleteSelected" style="width:100%">Delete line</button>`;
+  box.innerHTML = `${unsureNote}<div class="field"><label for="editText">Text</label><textarea id="editText" class="lyrics" style="height:70px">${escapeHtml(b.text)}</textarea></div><div class="editor-row"><label>Text size<input id="editSize" type="number" min="12" max="160" value="${b.size ?? style.size}"></label><label>Line width (%)<input id="editWidth" type="number" min="20" max="100" value="${b.width ?? 80}"></label></div><div class="editor-row" style="margin-top:8px"><label>Start (s)<input id="editStart" type="number" step=".01" value="${b.start.toFixed(2)}"></label><label>End (s)<input id="editEnd" type="number" step=".01" value="${b.end.toFixed(2)}"></label></div><div class="row" style="margin-top:8px"><button type="button" class="ghost" id="setStart">Start here</button><button type="button" class="ghost" id="setEnd">End here</button></div><div class="hint" style="margin-top:5px">"Here" means the current video position.</div><div class="field" style="margin-top:14px"><label>Position <span class="hint">X ${Math.round(positionOf(b, style).x)}% · Y ${Math.round(positionOf(b, style).y)}%</span></label><input id="posX" class="range" type="range" min="5" max="95" value="${positionOf(b, style).x}" aria-label="Horizontal position"><input id="posY" class="range" type="range" min="5" max="95" value="${positionOf(b, style).y}" aria-label="Vertical position"></div><label>Font<select id="cueFont"><option value="">Use global</option><option value="sans">Noto Sans</option><option value="serif">Noto Serif</option></select></label><button type="button" class="ghost" id="useGlobal">Use global position and font</button><button type="button" class="danger" id="deleteSelected" style="width:100%">Delete line</button>`;
   $("editText").oninput = e => { b.text = e.target.value; renderPreview(); renderBlocks(); renderTimeline(); };
   $("editSize").oninput = e => { b.size = Math.max(12, Math.min(160, Number(e.target.value) || style.size)); renderPreview(); };
   $("editWidth").oninput = e => { b.width = Math.max(20, Math.min(100, Number(e.target.value) || 80)); renderPreview(); };
@@ -853,6 +825,9 @@ function renderInspector() {
   if (b.unsure) $("markRight").onclick = () => { pushUndo(); delete b.unsure; renderAll(); };
   $("posX").oninput = e => { b.x = +e.target.value; renderPreview(); };
   $("posY").oninput = e => { b.y = +e.target.value; renderPreview(); };
+  $("cueFont").value = b.font ?? "";
+  $("cueFont").onchange = e => { pushUndo(); if (e.target.value) b.font = e.target.value; else delete b.font; refreshFonts(); };
+  $("useGlobal").onclick = () => { pushUndo(); delete b.x; delete b.y; delete b.font; renderAll(); refreshFonts(); };
   $("deleteSelected").onclick = () => deleteBlock(selected);
 }
 
@@ -886,7 +861,7 @@ function splitBlock(index) {
   pushUndo();
   const middle = (b.start + b.end) / 2;
   const [firstText, secondText] = splitText(b.text);
-  blocks.splice(index, 1, { ...b, text: firstText, end: middle }, { ...b, text: secondText, start: middle });
+  blocks.splice(index, 1, { ...b, text: firstText, end: middle }, { ...b, id: crypto.randomUUID(), text: secondText, start: middle });
   selected = index;
   renderAll();
   status("Split the line in two. Drag the edges on the timeline to adjust.");
@@ -934,7 +909,7 @@ function renderBlocks() {
     el.className = "block" + (i === selected ? " selected" : "") + (b.unsure ? " unsure" : "");
     el.innerHTML = `<div class="block-top"><span>#${displayIndex + 1}</span><span>${fmt(b.start)} → ${fmt(b.end)}</span></div><div class="block-text">${escapeHtml(b.text)}</div><div class="block-actions"><button type="button" class="ghost" data-play>Play line</button><button type="button" class="ghost" data-split>Split</button></div>`;
     el.onclick = e => { if (e.target.tagName === "BUTTON") return; selectBlock(i, true); };
-    el.querySelector("[data-play]").onclick = () => { selectBlock(i, true); playVideo(); };
+    el.querySelector("[data-play]").onclick = () => { selectBlock(i, true); linePlaybackEnd = b.end; playVideo(); };
     el.querySelector("[data-split]").onclick = () => splitBlock(i);
     box.appendChild(el);
   });
@@ -1165,18 +1140,9 @@ function renderTimeline() {
   inner.style.width = width + "px";
   renderRuler(d, width);
 
-  // Lines that touch or overlap go to different rows so both stay easy to grab.
-  const minPixelBufferInSeconds = (14 / width) * d;
-  const laneEnds = [], laneMap = new Map();
-  for (const block of [...blocks].sort((a, b) => a.start - b.start)) {
-    let lane = 0;
-    while (lane < laneEnds.length && (laneEnds[lane] + minPixelBufferInSeconds) > block.start) {
-      lane++;
-    }
-    laneEnds[lane] = block.end;
-    laneMap.set(block, lane);
-  }
-  const totalLanes = Math.max(1, laneEnds.length);
+  assignLanes(blocks);
+  const totalLanes = Math.max(2, ...blocks.map(b => b.lane + 2));
+
   tracks.style.minHeight = `${Math.max(90, totalLanes * 42 + 18)}px`;
   const rows = [];
   for (let i = 0; i < totalLanes; i++) {
@@ -1188,8 +1154,8 @@ function renderTimeline() {
   // Each line shows its number, the same as in All lines and in the AI's messages.
   const number = new Map(sortedBlockIndices().map((index, k) => [index, k + 1]));
   blocks.forEach((b, i) => {
-    const lane = laneMap.get(b) || 0, row = rows[Math.min(lane, rows.length - 1)] || rows[0], el = document.createElement("div");
-    el.className = "clip" + (i === selected ? " selected" : "") + (b.unsure ? " unsure" : "");
+    const lane = b.lane || 0, row = rows[Math.min(lane, rows.length - 1)] || rows[0], el = document.createElement("div");
+    el.className = "clip" + (drag?.index === i && drag.collision ? " collision" : "") + (i === selected ? " selected" : "") + (b.unsure ? " unsure" : "");
     el.dataset.index = i;
     el.dataset.n = number.get(i);
     el.title = `${number.get(i)}. ${b.text}\n${fmt(b.start)} → ${fmt(b.end)}`;
@@ -1214,7 +1180,7 @@ function markSelectedClip() {
   tracks.querySelectorAll(".clip").forEach(el => el.classList.toggle("selected", Number(el.dataset.index) === selected));
 }
 
-function renderAll() { renderBlocks(); renderEditBlocks(); renderInspector(); renderTimeline(); renderPreview(); }
+function renderAll() { assignLanes(blocks); renderBlocks(); renderEditBlocks(); renderInspector(); renderTimeline(); renderPreview(); }
 
 // Zoom. The time at anchorX (pixels from the left edge of the visible timeline) stays in the same
 // place on screen: by default the playhead if it is in view, otherwise the middle.
@@ -1262,13 +1228,14 @@ new ResizeObserver(() => renderTimeline()).observe(timelineBox);
 let suppressClickUntil = 0;
 
 function startClipDrag(e, index, type) {
+  if (exportController) return;
   if (e.button > 0) return; // only the main mouse button, a finger or a pen
   e.stopPropagation();
   const b = blocks[index];
   // A finger on a line that is not selected may be starting to scroll the timeline,
   // so it can only select the line with a tap, not move it.
   if (e.pointerType === "touch" && type === "move" && index !== selected) type = "tap";
-  drag = { type, index, startX: e.clientX, start: b.start, end: b.end, duration: duration(), moved: false, undo: snapshot() };
+  drag = { type, index, startX: e.clientX, startY: e.clientY, lane: b.lane, start: b.start, end: b.end, duration: duration(), moved: false, undo: snapshot() };
   // Capture on the track area, which is not re-created during the drag, so every move reaches
   // tracks.onpointermove, even when the pointer leaves the line.
   try { tracks.setPointerCapture(e.pointerId); } catch { /* the pointer is already gone */ }
@@ -1300,7 +1267,7 @@ tracks.onpointermove = e => {
   const b = blocks[drag.index];
   if (!b) return;
   if (!drag.moved) {
-    if (Math.abs(e.clientX - drag.startX) < 4) return; // a small wobble is still a tap
+    if (Math.abs(e.clientX - drag.startX) < 4 && (drag.type !== "move" || Math.abs(e.clientY - drag.startY) < 4)) return; // a small wobble is still a tap
     drag.moved = true;
     pushUndo(drag.undo);
     selected = drag.index;
@@ -1310,8 +1277,10 @@ tracks.onpointermove = e => {
   const points = e.altKey ? [] : snapPoints(), tolerance = SNAP_PIXELS * secondsPerPixel;
   if (drag.type === "move") {
     const length = drag.end - drag.start;
-    let start = drag.start + (e.clientX - drag.startX) * secondsPerPixel;
-    const toStart = nearestSnap(start, points, tolerance), toEnd = nearestSnap(start + length, points, tolerance);
+    const horizontal = Math.abs(e.clientX - drag.startX) >= 4;
+    let start = drag.start + (horizontal ? (e.clientX - drag.startX) * secondsPerPixel : 0);
+    b.lane = Math.max(0, drag.lane + Math.round((e.clientY - drag.startY) / 42));
+    const toStart = horizontal ? nearestSnap(start, points, tolerance) : null, toEnd = horizontal ? nearestSnap(start + length, points, tolerance) : null;
     if (toStart !== null && (toEnd === null || Math.abs(toStart - start) <= Math.abs(toEnd - start - length))) start = toStart;
     else if (toEnd !== null) start = toEnd - length;
     b.start = Math.max(0, Math.min(d - length, start));
@@ -1322,13 +1291,16 @@ tracks.onpointermove = e => {
     if (drag.type === "left") b.start = Math.min(t, b.end - .05);
     else if (drag.type === "right") b.end = Math.max(t, b.start + .05);
   }
+  drag.collision = blocks.some(other => other !== b && other.lane === b.lane && overlaps(b, other));
   renderInspector(); renderTimeline(); renderPreview();
 };
 
 tracks.onpointerup = () => {
   if (!drag || drag.type === "position") return;
-  const { index, moved } = drag;
+  const { index, moved, collision, start, end, lane } = drag;
+  if (collision) Object.assign(blocks[index], { start, end, lane });
   drag = null;
+  if (collision) status("That lane contains an overlapping cue. Drop on an empty lane; other cues were kept.");
   suppressClickUntil = performance.now() + 400; // the click that follows belongs to this drag
   if (moved) renderAll(); else selectBlock(index, true);
 };
@@ -1337,11 +1309,13 @@ tracks.onpointerup = () => {
 tracks.onpointercancel = () => {
   if (!drag || drag.type === "position") return;
   const moved = drag.moved;
+  if (moved && blocks[drag.index]) Object.assign(blocks[drag.index], { start: drag.start, end: drag.end, lane: drag.lane });
   drag = null;
   if (moved) renderAll();
 };
 
 function seekTimeline(e, element) {
+  if (exportController) return;
   if (!video.src) return;
   const r = element.getBoundingClientRect();
   video.currentTime = Math.max(0, Math.min(duration(), (e.clientX - r.left) / r.width * duration()));
@@ -1381,8 +1355,9 @@ $("nextBlock").onclick = () => stepBlock(1);
 
 $("addBlock").onclick = () => {
   pushUndo();
-  const t = video.currentTime || 0;
-  const block = { text: "New lyric line", start: t, end: Math.min(duration(), t + 2), x: 50, y: 86 };
+  const end = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : duration();
+  const t = Math.min(video.currentTime || 0, Math.max(0, end - Math.min(2, end)));
+  const block = { id: crypto.randomUUID(), text: "New lyric line", start: t, end: Math.min(end, t + 2) };
   clampBlock(block);
   blocks.push(block);
   selected = blocks.length - 1;
@@ -1400,11 +1375,53 @@ $("textFile").onchange = async e => {
   if (f) lyrics.value = await f.text();
 };
 
+let activeTab = "selected";
 function setActiveTab(tabName) {
+  activeTab = tabName;
   document.querySelectorAll(".tab-button").forEach(btn => btn.classList.toggle("active", btn.dataset.tab === tabName));
   document.querySelectorAll(".tab-content").forEach(panel => panel.classList.toggle("active", panel.dataset.panel === tabName));
 }
 document.querySelectorAll(".tab-button").forEach(btn => btn.onclick = () => setActiveTab(btn.dataset.tab));
+
+$("fullscreen").onclick = async () => {
+  const wrap = $("videoWrap");
+  try {
+    if (document.fullscreenElement) await document.exitFullscreen();
+    else if (wrap.classList.contains("fullscreen-fallback")) wrap.classList.remove("fullscreen-fallback");
+    else if (wrap.requestFullscreen) await wrap.requestFullscreen();
+    else wrap.classList.add("fullscreen-fallback");
+  } catch { wrap.classList.toggle("fullscreen-fallback"); }
+  shownKey = ""; renderPreview();
+};
+document.addEventListener("fullscreenchange", () => { shownKey = ""; renderPreview(); });
+window.addEventListener("keydown", e => {
+  if (exportController) return;
+  if (e.key === "Escape") { $("videoWrap").classList.remove("fullscreen-fallback"); renderPreview(); }
+});
+new ResizeObserver(() => { shownKey = ""; renderPreview(); }).observe($("videoWrap"));
+
+// Freeze every editing and transport control while recording/muxing. Cancel stays usable.
+let exportControlStates = [];
+function setExportLocked(locked) {
+  if (locked) {
+    exportControlStates = [...document.querySelectorAll("button, input, textarea, select")]
+      .filter(el => el.id !== "cancelExport").map(el => [el, el.disabled]);
+    exportControlStates.forEach(([el]) => { el.disabled = true; });
+    video.controls = false;
+    document.body.classList.add("exporting");
+  } else {
+    exportControlStates.forEach(([el, disabled]) => { el.disabled = disabled; });
+    exportControlStates = [];
+    video.controls = true;
+    document.body.classList.remove("exporting");
+    updateUndoButtons();
+  }
+  $("cancelExport").classList.toggle("hidden", !locked);
+}
+$("cancelExport").onclick = () => {
+  exportController?.abort();
+  if (ffmpeg) { ffmpeg.terminate(); ffmpeg = null; ffmpegLoaded = false; }
+};
 
 // ---------------------------------------------------------------------------
 // Global style
@@ -1413,7 +1430,7 @@ document.querySelectorAll(".tab-button").forEach(btn => btn.onclick = () => setA
 // Global style: one look for every line. Each change shows at once in the preview, is saved with the
 // project, and can be undone. The text size is for every line: changing it also replaces a size that
 // was given to a single line in Selected line.
-const STYLE_LIMITS = { size: [12, 120], outlineWidth: [0, 12], boxOpacity: [0, 1] };
+const STYLE_LIMITS = { x: [5, 95], y: [5, 95], size: [12, 120], outlineWidth: [0, 12], boxOpacity: [0, 1] };
 
 // Every field change is one Undo step: the state before the first change of a field is saved, and
 // the step ends when the field is left or its change is complete (for example a color is chosen).
@@ -1431,6 +1448,7 @@ function setStyle(changes, target) {
   Object.assign(style, changes);
   if ("size" in changes) blocks.forEach(b => delete b.size);
   updateStyleControls();
+  if ("font" in changes) refreshFonts();
   renderPreview();
   renderInspector();
 }
@@ -1457,6 +1475,9 @@ function finishNumber(input, key) {
 $("styleSize").addEventListener("change", () => status(`All lines now have text size ${style.size}.`));
 
 $("styleColor").oninput = e => setStyle({ color: e.target.value }, e.target);
+$("styleX").oninput = e => setStyle({ x: Number(e.target.value) }, e.target);
+$("styleY").oninput = e => setStyle({ y: Number(e.target.value) }, e.target);
+$("styleFont").onchange = e => setStyle({ font: e.target.value }, e.target);
 $("styleOutline").oninput = e => setStyle({ outline: e.target.value }, e.target);
 $("styleBox").onchange = e => setStyle({ box: e.target.checked }, e.target);
 $("styleBoxColor").oninput = e => setStyle({ boxColor: e.target.value }, e.target);
@@ -1472,6 +1493,7 @@ $("resetStyle").onclick = e => {
 // Settings that do nothing at the moment are greyed out: the outline color without an outline, and
 // the box color and opacity without a box.
 function updateStyleControls() {
+  $("globalPositionReadout").textContent = `X ${style.x.toFixed(1)}% · Y ${style.y.toFixed(1)}%`;
   $("styleOutline").disabled = style.outlineWidth === 0;
   $("styleBoxColor").disabled = !style.box;
   $("styleBoxOpacity").disabled = !style.box;
@@ -1479,6 +1501,9 @@ function updateStyleControls() {
 }
 
 function syncStyleInputs() {
+  $("styleX").value = style.x;
+  $("styleY").value = style.y;
+  $("styleFont").value = style.font;
   $("styleSize").value = style.size;
   $("styleColor").value = style.color;
   $("styleOutline").value = style.outline;
@@ -1492,7 +1517,8 @@ function syncStyleInputs() {
 // Copies the style settings from a project file, the autosave or an Undo step. Values of the wrong
 // type are skipped and numbers are put into range, so a damaged file cannot hide the text.
 function applyStyle(source) {
-  if (!source || typeof source !== "object") return;
+  Object.assign(style, DEFAULT_STYLE);
+  if (!source || typeof source !== "object") { syncStyleInputs(); return; }
   for (const key of Object.keys(style)) {
     const value = source[key];
     if (typeof value !== typeof style[key]) continue;
@@ -1501,12 +1527,14 @@ function applyStyle(source) {
       const [min, max] = STYLE_LIMITS[key];
       style[key] = Math.min(max, Math.max(min, value));
     } else if (typeof value === "string") {
-      if (/^#[0-9a-f]{6}$/i.test(value)) style[key] = value.toLowerCase();
+      if (key === "font" && value in FONT_FAMILIES) style.font = value;
+      else if (/^#[0-9a-f]{6}$/i.test(value)) style[key] = value.toLowerCase();
     } else {
       style[key] = value;
     }
   }
   syncStyleInputs();
+  refreshFonts();
 }
 
 syncStyleInputs(); // greys out what the default style does not use
@@ -1531,8 +1559,9 @@ async function loadFFmpeg() {
   if (ffmpegLoaded) return ffmpeg;
   status("Loading the FFmpeg video converter into the browser...");
   const { FFmpeg } = await import("https://cdn.jsdelivr.net/npm/@ffmpeg/ffmpeg@0.12.15/dist/esm/index.js");
-  ffmpeg = new FFmpeg();
-  ffmpeg.on("progress", ({ progress }) => {
+  const encoder = new FFmpeg();
+  ffmpeg = encoder;
+  encoder.on("progress", ({ progress }) => {
     if (ffmpegJob && Number.isFinite(progress)) ffmpegJob(Math.max(0, Math.min(1, progress)));
   });
   const { toBlobURL } = await import("https://cdn.jsdelivr.net/npm/@ffmpeg/util@0.12.2/dist/esm/index.js");
@@ -1546,7 +1575,7 @@ async function loadFFmpeg() {
     .replaceAll('"./errors.js"', `"${workerBase}/errors.js"`);
   const classWorkerURL = URL.createObjectURL(new Blob([workerModule], { type: "text/javascript" }));
   try {
-    await ffmpeg.load({
+    await encoder.load({
       coreURL: await toBlobURL(`${baseURL}/ffmpeg-core.js`, "text/javascript"),
       wasmURL: await toBlobURL(`${baseURL}/ffmpeg-core.wasm`, "application/wasm"),
       classWorkerURL
@@ -1554,153 +1583,89 @@ async function loadFFmpeg() {
   } finally {
     URL.revokeObjectURL(classWorkerURL);
   }
+  if (ffmpeg !== encoder) throw new DOMException("Converter loading cancelled", "AbortError");
   ffmpegLoaded = true;
-  return ffmpeg;
+  return encoder;
 }
 
-// Draws one subtitle line onto the export canvas. Sizes are scaled from the preview to the full
+// Draws all active subtitles onto the export canvas. Sizes are scaled from the preview to the full
 // video resolution, so the export looks like the preview.
-function drawSubtitleToCanvas(ctx, b, vw, vh, previewHeight) {
-  if (!b) return;
-  const scale = Number.isFinite(previewHeight) && previewHeight > 0 ? vh / previewHeight : vh / 1080;
-  const posX = b.x / 100 * vw, posY = b.y / 100 * vh, maxWidth = vw * ((b.width ?? 80) / 100);
-  const padX = style.box ? 12 * scale : 0, padY = style.box ? 6 * scale : 0, margin = vh * SUBTITLE_MARGIN;
-  // Wrap long lines by words, the same way the preview does.
-  const layout = size => {
-    ctx.font = `800 ${size}px Inter,system-ui,sans-serif`;
-    const lines = [];
-    String(b.text).split("\n").forEach(text => {
-      const words = text.split(/\s+/), parts = [];
-      let line = "";
-      words.forEach(word => {
-        const candidate = line ? `${line} ${word}` : word;
-        if (ctx.measureText(candidate).width <= maxWidth) { line = candidate; return; }
-        if (line) parts.push(line);
-        line = "";
-        // A word wider than the line is broken between letters, as the preview does.
-        for (const letter of word) {
-          if (line && ctx.measureText(line + letter).width > maxWidth) { parts.push(line); line = letter; } else line += letter;
-        }
-      });
-      parts.push(line);
-      lines.push(...parts);
-    });
-    let maxW = 0;
-    for (const line of lines) maxW = Math.max(maxW, ctx.measureText(line).width);
-    return { lines, maxW, totalHeight: lines.length * size * 1.2 };
-  };
-  // A subtitle taller than the picture gets a smaller font until it fits, the same way as in the preview.
-  let fontSize = Math.max(12, Math.round((b.size ?? style.size) * scale)), text = layout(fontSize);
-  while (text.totalHeight + padY * 2 > vh - margin * 2 && fontSize > 8 * scale) {
-    fontSize *= 0.9;
-    text = layout(fontSize);
-  }
-  const { lines, maxW, totalHeight } = text, lineHeight = fontSize * 1.2;
-  ctx.textAlign = "center";
-  ctx.textBaseline = "middle";
-  // The whole subtitle stays inside the picture, the same way as in the preview.
-  const centerX = keepInside(posX, maxW + padX * 2, 0, vw, margin), centerY = keepInside(posY, totalHeight + padY * 2, 0, vh, margin);
-  if (style.box) {
-    ctx.fillStyle = `rgba(${hexToRgb(style.boxColor)},${style.boxOpacity})`;
-    ctx.fillRect(centerX - maxW / 2 - padX, centerY - totalHeight / 2 - padY, maxW + padX * 2, totalHeight + padY * 2);
-  }
-  lines.forEach((line, i) => {
-    const lineY = centerY - totalHeight / 2 + (i + .5) * lineHeight;
-    if (style.outlineWidth > 0) {
-      ctx.strokeStyle = style.outline;
-      ctx.lineWidth = Math.max(1, style.outlineWidth * scale * 2);
-      ctx.lineJoin = "round";
-      ctx.strokeText(line, centerX, lineY);
+function drawCaptions(ctx, cues, vw, vh, previewHeight) {
+  const scale = vh / previewHeight;
+  for (const l of captionLayouts(ctx, cues, style, vw, vh, scale)) {
+    ctx.font = `800 ${l.size}px ${l.family}`;
+    ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    if (style.box) {
+      ctx.fillStyle = `rgba(${hexToRgb(style.boxColor)},${style.boxOpacity})`;
+      ctx.fillRect(l.x - l.boxWidth / 2, l.y - l.boxHeight / 2, l.boxWidth, l.boxHeight);
     }
-    ctx.fillStyle = style.color;
-    ctx.fillText(line, centerX, lineY);
-  });
+    l.lines.forEach((line, i) => {
+      const y = l.y - (l.boxHeight - 2 * l.padY) / 2 + (i + .5) * l.size * 1.2;
+      if (style.outlineWidth > 0) {
+        ctx.strokeStyle = style.outline; ctx.lineWidth = style.outlineWidth * scale * 2; ctx.lineJoin = "round";
+        ctx.strokeText(line, l.x, y);
+      }
+      ctx.fillStyle = style.color; ctx.fillText(line, l.x, y);
+    });
+  }
 }
 
-// Plays the media from the start and records every frame (video picture or black, plus the
-// subtitle) from a canvas. This takes as long as the song. Returns the recording and its type.
-async function recordCanvasVideo(canvas, ctx, vw, vh) {
-  status("Preparing the recording...", 5);
-  const canvasStream = canvas.captureStream(30);
-  const previewHeight = getMediaBounds().height;
-  // H.264 in MP4 (Chrome, Edge, Safari) can go into the final file as it is, which makes the
-  // conversion afterwards take seconds. Firefox records only WebM, which has to be converted.
-  const mimeType = ["video/mp4;codecs=avc1", "video/mp4", "video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/webm"]
-    .find(m => MediaRecorder.isTypeSupported(m));
-  if (!mimeType) throw Error("This browser cannot record video. Try Chrome or Edge on a computer.");
-  // About 0.2 bits per pixel at 30 frames per second: sharp, but small enough to send in a chat app.
-  const videoBitsPerSecond = Math.round(Math.min(16e6, Math.max(4e6, vw * vh * 30 * 0.2)));
-  const recorder = new MediaRecorder(canvasStream, { mimeType, videoBitsPerSecond }), chunks = [];
-  recorder.ondataavailable = e => { if (e.data?.size) chunks.push(e.data); };
-  const stopped = new Promise((resolve, reject) => {
-    recorder.onstop = () => resolve(new Blob(chunks, { type: mimeType }));
-    recorder.onerror = e => reject(e.error || Error("Recording the video failed."));
+async function waitForMedia(element, event, ready, signal) {
+  if (element.error) throw Error("This browser cannot read the selected media. Choose another file.");
+  signal?.throwIfAborted();
+  if (ready()) return;
+  await new Promise((resolve, reject) => {
+    const cleanup = () => { clearTimeout(timer); element.removeEventListener(event, done); element.removeEventListener("error", fail); signal?.removeEventListener("abort", abort); };
+    const done = () => { cleanup(); resolve(); };
+    const fail = () => { cleanup(); reject(Error("The media could not be decoded.")); };
+    const abort = () => { cleanup(); reject(new DOMException("Export cancelled", "AbortError")); };
+    const timer = setTimeout(() => { cleanup(); reject(Error("Timed out waiting for the media. Choose a readable file and try again.")); }, 15000);
+    element.addEventListener(event, done); element.addEventListener("error", fail); signal?.addEventListener("abort", abort, { once: true });
   });
+}
+function withAbort(promise, signal) {
+  signal.throwIfAborted();
+  return new Promise((resolve, reject) => {
+    const abort = () => reject(new DOMException("Export cancelled", "AbortError"));
+    signal.addEventListener("abort", abort, { once: true });
+    Promise.resolve(promise).then(resolve, reject).finally(() => signal.removeEventListener("abort", abort));
+  });
+}
+async function refreshFonts() {
+  try { await waitForFonts(); shownKey = ""; renderPreview(); }
+  catch (err) { status(`Font loading failed: ${err.message}. Export will wait for the font.`); }
+}
+async function waitForFonts() {
+  const families = new Set([fontOf({}, style), ...blocks.map(b => fontOf(b, style))]);
+  await Promise.all([...families].flatMap(family => [document.fonts.load(`800 36px ${family}`, "Hello"), document.fonts.load(`800 36px ${family}`, "Հայերեն")]));
+  await document.fonts.ready;
+}
 
+// Render frames on an explicit 30 fps clock, including time zero. Seeking never edits saved cues.
+async function recordCanvasVideo(canvas, ctx, vw, vh, signal) {
   const originalTime = video.currentTime;
-  video.pause();
-  if (originalTime > 0.01) {
-    video.currentTime = 0;
-    await new Promise((resolve, reject) => {
-      video.addEventListener("seeked", resolve, { once: true });
-      video.addEventListener("error", () => reject(Error("Video seek failed during export.")), { once: true });
-    });
-  }
-  if (video.readyState < 2) {
-    await new Promise((resolve, reject) => {
-      video.addEventListener("loadeddata", resolve, { once: true });
-      video.addEventListener("error", () => reject(Error("Video could not be decoded.")), { once: true });
-    });
-  }
-
-  const drawFrame = () => {
-    if (video.videoWidth) {
-      ctx.drawImage(video, 0, 0, vw, vh);
-    } else {
-      ctx.fillStyle = "#000";
-      ctx.fillRect(0, 0, vw, vh);
-    }
-    drawSubtitleToCanvas(ctx, blocks.find(x => video.currentTime >= x.start && video.currentTime < x.end), vw, vh, previewHeight);
-  };
-  let raf = 0;
-  const draw = () => {
-    drawFrame();
-    if (video.duration) status(`Recording the video... ${Math.round(video.currentTime / video.duration * 100)}%. Keep this tab open and visible.`, video.currentTime / video.duration * 70);
-    if (!video.ended) raf = requestAnimationFrame(draw);
-  };
-  // Browsers pause drawing in hidden tabs, which would freeze the recording.
-  const onVisibility = () => {
-    if (document.hidden) status("This tab is hidden, so the recording is paused or frozen. Come back to this tab and keep it open.");
-  };
-  document.addEventListener("visibilitychange", onVisibility);
-  const finished = new Promise((resolve, reject) => {
-    const cleanup = () => { video.removeEventListener("ended", onEnded); video.removeEventListener("error", onError); };
-    const onEnded = () => { cleanup(); resolve(); };
-    const onError = () => { cleanup(); reject(Error("Video playback failed during export.")); };
-    video.addEventListener("ended", onEnded, { once: true });
-    video.addEventListener("error", onError, { once: true });
-  });
-
+  const previewHeight = getMediaBounds().height;
+  const total = video.duration;
+  if (!Number.isFinite(total) || total <= 0) throw Error("The media duration is unavailable. Reopen the source file.");
+  video.pause(); linePlaybackEnd = null;
   try {
-    status("Starting playback...", 8);
-    const playPromise = video.play();
-    if (playPromise?.catch) playPromise.catch(err => console.warn("Video playback promise rejected:", err));
-    await new Promise(resolve => setTimeout(resolve, 250));
-    if (video.paused) throw Error("Video playback could not start. Tap the video once, then try export again.");
-    recorder.start();
-    draw();
-    await finished;
-    cancelAnimationFrame(raf);
-    drawFrame();
-    recorder.stop();
-    const recordedBlob = await stopped;
-    return { blob: recordedBlob, mimeType };
-  } finally {
-    document.removeEventListener("visibilitychange", onVisibility);
-    canvasStream.getTracks().forEach(t => t.stop());
-    video.pause();
-    video.currentTime = originalTime;
-  }
+    return await encodeFrames({ width: vw, height: vh, duration: total, signal,
+      draw: async time => {
+        signal.throwIfAborted();
+        if (video.videoWidth) {
+          if (Math.abs(video.currentTime - time) > .000001) {
+            video.currentTime = time;
+            await waitForMedia(video, "seeked", () => !video.seeking, signal);
+          }
+          await waitForMedia(video, "loadeddata", () => video.readyState >= 2, signal);
+          ctx.drawImage(video, 0, 0, vw, vh);
+        } else { ctx.fillStyle = "#000"; ctx.fillRect(0, 0, vw, vh); }
+        drawCaptions(ctx, blocks.filter(b => time >= b.start && time < b.end), vw, vh, previewHeight);
+        return canvas;
+      },
+      progress: value => status(`Rendering video... ${Math.round(value * 100)}%. You can cancel the export.`, value * 70)
+    });
+  } finally { video.pause(); video.currentTime = originalTime; }
 }
 
 $("exportVideo").onclick = async event => {
@@ -1708,51 +1673,54 @@ $("exportVideo").onclick = async event => {
   event.stopPropagation();
   if (!mediaFile || !video.src) return status("Choose a video or song first.", 0);
   if (!blocks.length) return status("There are no timed lines to put on the video yet.", 0);
-  if (!window.MediaRecorder || !HTMLCanvasElement.prototype.captureStream) return status("This browser cannot export video. Try Chrome or Edge on a computer.", 0);
+  if (!window.VideoEncoder || !window.VideoFrame) return status("Frame-accurate export needs Chrome or Edge on a computer.", 0);
+  if (aiBusy || tap) return status("Finish timing before exporting.");
+  const exportFile = mediaFile;
   const exportBtn = $("exportVideo");
+  exportController = new AbortController();
+  const signal = exportController.signal;
+  setExportLocked(true);
   exportBtn.disabled = true;
   const wasMuted = video.muted;
   try {
-    if (video.readyState < 1) await new Promise(resolve => video.addEventListener("loadedmetadata", resolve, { once: true }));
+    await waitForMedia(video, "loadedmetadata", () => video.readyState >= 1, signal);
+    await withAbort(waitForFonts(), signal);
+    signal.throwIfAborted();
     // A song without video becomes a 1920×1080 video with the lyrics on black.
     const vw = video.videoWidth || AUDIO_EXPORT_WIDTH, vh = video.videoHeight || AUDIO_EXPORT_HEIGHT;
-    status(`Preparing a ${vw}×${vh} video. This takes as long as the song, plus a few minutes. Keep this tab open.`, 0);
+    status(`Preparing a ${vw}×${vh} video. Frames are rendered at exact source times. Keep this tab open until the download starts.`, 0);
     const canvas = document.createElement("canvas");
     canvas.width = vw;
     canvas.height = vh;
     const ctx = canvas.getContext("2d", { alpha: false });
     if (!ctx) throw Error("Could not create the export canvas.");
 
-    // The sound is copied from the original file afterwards, so the recording can play silently.
+    // Audio is added from the immutable source file after timestamped frame rendering.
     video.muted = true;
-    const { blob, mimeType } = await recordCanvasVideo(canvas, ctx, vw, vh);
+    const { blob } = await recordCanvasVideo(canvas, ctx, vw, vh, signal);
     video.muted = wasMuted;
 
     status("Loading the MP4 converter...", 72);
-    const enc = await loadFFmpeg();
-    const recordedMp4 = mimeType.startsWith("video/mp4");
-    const inputName = recordedMp4 ? "lyrics-render.mp4" : "lyrics-render.webm";
+    const enc = await withAbort(loadFFmpeg(), signal);
+    signal.throwIfAborted();
+    const inputName = "lyrics-render.ivf";
     const sourceName = "original-media", outputName = "subtitled-video.mp4";
     await enc.writeFile(inputName, new Uint8Array(await blob.arrayBuffer()));
-    await enc.writeFile(sourceName, new Uint8Array(await mediaFile.arrayBuffer()));
-    // Picture from the recording, sound from the original file.
+    await enc.writeFile(sourceName, new Uint8Array(await exportFile.arrayBuffer()));
+    // Timestamped picture frames and audio from the original source share time zero.
     const inputs = ["-y", "-i", inputName, "-i", sourceName, "-map", "0:v:0", "-map", "1:a:0?"]; // -y: overwrite leftovers
-    const output = ["-c:a", "aac", "-b:a", "256k", "-shortest", "-movflags", "+faststart", outputName];
+    const output = ["-c:a", "aac", "-b:a", "256k", "-t", String(video.duration), "-shortest", "-movflags", "+faststart", outputName];
     ffmpegJob = progress => status(`Converting to MP4... ${Math.round(progress * 100)}%`, 70 + progress * 30);
     try {
-      // An H.264 recording is copied as it is; only the sound is encoded, which is fast.
-      let exitCode = recordedMp4 ? await enc.exec([...inputs, "-c:v", "copy", ...output]) : 1;
-      if (exitCode !== 0) {
-        // WebM, or an MP4 that could not be copied: encode the picture again (slow).
-        status("Converting the video to MP4. For long or large videos this can take a while...", 72);
-        exitCode = await enc.exec([...inputs, "-c:v", "libx264", "-preset", "ultrafast", "-crf", "20", "-pix_fmt", "yuv420p", ...output]);
-      }
+      status("Converting the video to MP4. For long or large videos this can take a while...", 72);
+      const exitCode = await enc.exec([...inputs, "-c:v", "libx264", "-preset", "ultrafast", "-crf", "20", "-pix_fmt", "yuv420p", ...output]);
       if (exitCode !== 0) throw Error("FFmpeg could not create the MP4 file.");
     } finally {
       ffmpegJob = null;
     }
+    signal.throwIfAborted();
     const data = await enc.readFile(outputName);
-    const fileName = `${baseName(mediaFile.name)} - lyrics.mp4`;
+    const fileName = `${baseName(exportFile.name)} - lyrics.mp4`;
     downloadFile(new Blob([data], { type: "video/mp4" }), fileName, "video/mp4");
     await enc.deleteFile(inputName);
     await enc.deleteFile(sourceName);
@@ -1760,11 +1728,14 @@ $("exportVideo").onclick = async event => {
     status(`Done! "${fileName}" (${vw}×${vh}) was saved to your downloads.`, 100);
     video.currentTime = 0;
   } catch (err) {
+    if (signal.aborted) { status("Export cancelled. Your project is ready to edit.", 0); return; }
     console.error(err);
     status(`Export error: ${err?.message || err}`, 0);
     alert(`Export failed: ${err?.message || err}`);
   } finally {
     video.muted = wasMuted;
+    exportController = null;
+    setExportLocked(false);
     exportBtn.disabled = false;
   }
 };
@@ -1774,12 +1745,12 @@ $("exportVideo").onclick = async event => {
 // ---------------------------------------------------------------------------
 
 function sessionData() {
-  return { lyrics: lyrics.value, blocks, style, mediaName: mediaFile?.name || savedMediaName };
+  return { lyrics: lyrics.value, blocks, style, manualDraft, manualSelected, mediaName: savedMediaName || mediaFile?.name || "" };
 }
 
 $("saveProject").onclick = () => {
-  if (!blocks.length && !lyrics.value.trim()) return status("There is nothing to save yet.");
-  const projectData = JSON.stringify({ app: "Lyrics Studio", version: 1, ...sessionData() }, null, 2);
+  if (!blocks.length && !manualDraft.length && !lyrics.value.trim()) return status("There is nothing to save yet.");
+  const projectData = JSON.stringify({ app: "Lyrics Studio", version: 2, ...sessionData() }, null, 2);
   downloadFile(projectData, `${baseName(mediaFile?.name || savedMediaName)} - lyrics project.json`, "application/json");
   status("Project saved to your downloads. Open it later with Open project.", 100);
 };
@@ -1795,12 +1766,15 @@ $("projectFile").onchange = async e => {
     pushUndo();
     blocks = sanitizeBlocks(json.blocks);
     applyStyle(json.style);
-    if (typeof json.lyrics === "string" && json.lyrics.trim()) lyrics.value = json.lyrics;
-    if (!mediaFile && typeof json.mediaName === "string") savedMediaName = json.mediaName;
-    if (Number.isFinite(video.duration) && video.duration > 0) blocks.forEach(clampBlock);
+    projectRevision++;
+    if (typeof json.lyrics === "string") lyrics.value = json.lyrics;
+    manualDraft = sanitizeBlocks(json.manualDraft);
+    manualSelected = Number.isInteger(json.manualSelected) ? json.manualSelected : -1;
+    renderManualDraft();
+    if (typeof json.mediaName === "string") savedMediaName = json.mediaName;
     selected = blocks.length ? 0 : -1;
     renderAll();
-    status(`Opened a project with ${blocks.length} lines.${mediaFile ? "" : " Choose its video or song to preview it."}`, 100);
+    status(`Opened a project with ${blocks.length} lines and ${manualDraft.length} draft lines.${mediaFile ? "" : " Choose its video or song to preview it."}${mismatchWarning()}`, 100);
   } catch (err) {
     status(`This file could not be opened as a project: ${err.message}.`, 0);
   }
@@ -1822,6 +1796,9 @@ function restoreSession() {
   if (typeof saved.lyrics === "string") lyrics.value = saved.lyrics;
   applyStyle(saved.style);
   blocks = sanitizeBlocks(saved.blocks);
+  manualDraft = sanitizeBlocks(saved.manualDraft);
+  manualSelected = Number.isInteger(saved.manualSelected) ? saved.manualSelected : -1;
+  renderManualDraft();
   savedMediaName = typeof saved.mediaName === "string" ? saved.mediaName : "";
   selected = blocks.length ? 0 : -1;
   lastAutosave = JSON.stringify(sessionData());
@@ -1835,6 +1812,7 @@ function restoreSession() {
 setInterval(autosave, 2000);
 document.addEventListener("visibilitychange", () => { if (document.hidden) autosave(); });
 window.addEventListener("pagehide", autosave);
+document.fonts.addEventListener("loadingdone", () => { shownKey = ""; renderPreview(); });
 
 // ---------------------------------------------------------------------------
 // Clear everything, to start a new video. One Undo brings it all back.
@@ -1854,7 +1832,7 @@ function fileNumber(file) {
 // the Split evenly list. Only Clear saves a step like this, so undoing other changes never touches
 // the Lyrics box.
 function pageSnapshot() {
-  return JSON.stringify({ blocks, style, page: { lyrics: lyrics.value, media: fileNumber(mediaFile), vocals: fileNumber(vocalsFile), mediaName: savedMediaName, draft: manualDraft } });
+  return JSON.stringify({ ...JSON.parse(snapshot()), page: { lyrics: lyrics.value, media: fileNumber(mediaFile), vocals: fileNumber(vocalsFile), mediaName: savedMediaName, draft: manualDraft } });
 }
 
 // Shows a file in a file field again (or empties it) without choosing it anew.
@@ -1869,6 +1847,7 @@ function showFileInField(input, file) {
 }
 
 function unloadMedia() {
+  projectRevision++;
   video.pause();
   video.onloadedmetadata = null;
   video.onerror = null;
@@ -1902,12 +1881,12 @@ const pageIsEmpty = () => !mediaFile && !vocalsFile && !lyrics.value.trim() && !
   Object.keys(DEFAULT_STYLE).every(key => style[key] === DEFAULT_STYLE[key]);
 
 $("clearAll").onclick = () => {
-  if ($("generate").disabled) return status("Wait until the AI has finished timing, then clear the page.");
   if ($("exportVideo").disabled) return status("Wait until the export has finished, then clear the page.");
   if (pageIsEmpty()) return status("The page is already empty.");
   if (!confirm("Clear everything? This removes the video or song, the lyrics, all lines and the style.\n\nUntil you close or reload the page, Undo brings it all back.")) return;
   if (tap) finishTapAlong(false);
   pushUndo(pageSnapshot());
+  projectRevision++;
   blocks = [];
   selected = -1;
   Object.assign(style, DEFAULT_STYLE);
@@ -1934,7 +1913,9 @@ $("clearAll").onclick = () => {
 // Left and Right: previous and next line (with Shift: move 1 second). Ctrl+Z / Ctrl+Y: undo and redo.
 window.addEventListener("keydown", e => {
   // During Tap along, Space or Enter is the tap button and Esc stops.
+  if (exportController) return;
   if (tap) {
+    if (document.activeElement?.closest?.("input, textarea, select, button:not(#tapButton), a, summary")) return;
     if (e.code === "Space" || e.code === "Enter" || e.code === "NumpadEnter") {
       e.preventDefault();
       if (!e.repeat) tapDown();
@@ -1953,12 +1934,11 @@ window.addEventListener("keydown", e => {
     if (key === "y" || e.shiftKey) redo(); else undo();
     return;
   }
+  if (el?.closest?.("button, a, summary, [role=button]")) return;
   if (typing || e.ctrlKey || e.metaKey || e.altKey) return;
   if (el?.tagName === "VIDEO") return; // the video's own controls handle keys while it has focus
   if (e.code === "Space") {
     e.preventDefault();
-    // Without this, Space would also press the button that has focus.
-    if (el?.tagName === "BUTTON") el.blur();
     togglePlay();
   } else if (e.code === "Delete" || e.code === "Backspace") {
     if (selected >= 0) {

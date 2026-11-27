@@ -2,8 +2,7 @@ name: Deploy GitHub Pages
 
 on:
   push:
-    branches:
-      - main
+    branches: [main, fix/qa-v2]
   workflow_dispatch:
 
 permissions:
@@ -22,30 +21,33 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - name: Checkout
+      # The public root always comes from main, even on a preview-branch push.
+      - name: Checkout production
         uses: actions/checkout@v4
+        with:
+          ref: main
+          path: production
+
+      - name: Checkout QA candidate
+        uses: actions/checkout@v4
+        with:
+          ref: fix/qa-v2
+          path: candidate
+
+      - name: Prepare production and preview
+        shell: bash
+        run: |
+          production_sha=$(git -C production rev-parse HEAD)
+          candidate_sha=$(git -C candidate rev-parse HEAD)
+          python candidate/.github/scripts/prepare-pages.py production candidate _site "$production_sha" "$candidate_sha"
 
       - name: Configure Pages
         uses: actions/configure-pages@v5
-        with:
-          enablement: true
-
-      # GitHub Pages lets browsers keep a file for 10 minutes, and a normal refresh only checks
-      # index.html again. Adding the commit to the address of every other file makes a refresh
-      # load the new release at once, instead of a mix of old and new files.
-      - name: Add the version to file addresses
-        run: |
-          v="${GITHUB_SHA::7}"
-          sed -i "s|href=\"styles.css\"|href=\"styles.css?v=$v\"|; s|src=\"app.js\"|src=\"app.js?v=$v\"|" index.html
-          sed -i "s|from \"./align.js\"|from \"./align.js?v=$v\"|; s|new URL(\"./aligner-worker.js\"|new URL(\"./aligner-worker.js?v=$v\"|" app.js
-          sed -i "s|from \"./align.js\"|from \"./align.js?v=$v\"|" aligner-worker.js
-          grep -q "styles.css?v=$v" index.html && grep -q "app.js?v=$v" index.html
-          grep -q "align.js?v=$v" app.js && grep -q "aligner-worker.js?v=$v" app.js && grep -q "align.js?v=$v" aligner-worker.js
 
       - name: Upload site
         uses: actions/upload-pages-artifact@v3
         with:
-          path: .
+          path: _site
 
       - name: Deploy
         id: deployment

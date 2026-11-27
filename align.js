@@ -56,15 +56,18 @@ export function wordsOf(line) {
 // Turns lyric lines into one list of model tokens, and remembers which tokens belong to which line.
 // Lines without any letters (for example only digits) get a range of null.
 export function tokenizeLines(lines) {
-  const tokens = [], ranges = [];
+  const tokens = [], ranges = [], unsupported = [];
   for (const line of lines) {
+    // Detect letters the romanizer cannot represent, including mixed-script words.
+    unsupported.push([...String(line).normalize("NFC")].some(ch => /\p{L}/u.test(ch) &&
+      !romanize(ch) && !["ь", "ъ", "Ь", "Ъ"].includes(ch)));
     const first = tokens.length;
     for (const word of wordsOf(line)) {
       for (const ch of romanize(word)) tokens.push(VOCAB[ch]);
     }
     ranges.push(tokens.length > first ? [first, tokens.length - 1] : null);
   }
-  return { tokens, ranges };
+  return { tokens, ranges, unsupported };
 }
 
 // Converts model scores (logits) of one frame to log-probabilities, in place.

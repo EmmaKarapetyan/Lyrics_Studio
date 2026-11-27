@@ -285,6 +285,18 @@ button:disabled {
   pointer-events: none;
 }
 
+@font-face { font-family: "Studio Sans"; src: url("fonts/NotoSans.ttf") format("truetype"); font-weight: 100 900; font-display: swap; }
+@font-face { font-family: "Studio Armenian"; src: url("fonts/NotoSansArmenian.ttf") format("truetype"); font-weight: 100 900; font-display: swap; }
+@font-face { font-family: "Studio Serif"; src: url("fonts/NotoSerif.ttf") format("truetype"); font-weight: 100 900; font-display: swap; }
+@font-face { font-family: "Studio Armenian Serif"; src: url("fonts/NotoSerifArmenian.ttf") format("truetype"); font-weight: 100 900; font-display: swap; }
+.fullscreen-button { position: absolute; top: 8px; right: 8px; z-index: 3; background: #20242de6; }
+.video-wrap:fullscreen, .video-wrap.fullscreen-fallback { width: 100%; height: 100%; border: 0; border-radius: 0; }
+.video-wrap:fullscreen video, .video-wrap.fullscreen-fallback video { height: 100%; max-height: none; }
+.video-wrap.fullscreen-fallback { position: fixed; inset: 0; z-index: 9999; }
+.video-wrap video::-webkit-media-controls-fullscreen-button { display: none !important; }
+.clip.collision { background: #903737; outline: 2px solid #ff8989; }
+.exporting .workspace { pointer-events: none; }
+
 .subtitle-overlay {
   position: absolute;
   left: 0;

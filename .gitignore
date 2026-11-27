@@ -1,0 +1,4 @@
+.qa-*
+tests/.artifacts/
+__pycache__/
+debug.log
