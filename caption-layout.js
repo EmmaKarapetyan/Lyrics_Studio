@@ -96,6 +96,16 @@ function placeCaptions(ctx, cues, style, width, height, scale, shrink = 1) {
 }
 
 export function captionLayouts(ctx, cues, style, width, height, scale = 1) {
+  // Lay out in the same design space, then scale geometry. Re-measuring at larger
+  // fullscreen/export font sizes can otherwise change wrapping at word boundaries.
+  if (Math.abs(scale - 1) > 1e-9) {
+    const layouts = captionLayouts(ctx, cues, style, width / scale, height / scale);
+    return layouts.map(layout => {
+      const result = { ...layout };
+      for (const key of ["x", "y", "size", "boxWidth", "boxHeight", "padX", "padY"]) result[key] *= scale;
+      return result;
+    });
+  }
   const intersects = (a, b) => Math.abs(a.x - b.x) < (a.boxWidth + b.boxWidth) / 2 - 1e-6 && Math.abs(a.y - b.y) < (a.boxHeight + b.boxHeight) / 2 - 1e-6;
   const ordinary = placeCaptions(ctx, cues, style, width, height, scale);
   if (!ordinary.some((a, i) => ordinary.slice(i + 1).some(b => intersects(a, b)))) return ordinary;

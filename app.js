@@ -33,6 +33,7 @@ let selectionOverride = -1, selectionToken = 0;
 let drag = null;
 let timelineScale = 60; // pixels per second
 let mediaFile = null, mediaUrl = null;
+let inlineCaptionHeight = 0, fullscreenTransition = false, lastAudibleVolume = 1;
 let projectRevision = 0, aiBusy = false, exportController = null, linePlaybackEnd = null;
 let savedMediaName = ""; // file name from a restored session or project, shown as a reminder
 let manualDraft = [], manualSelected = -1;
@@ -606,6 +607,15 @@ function updateGlobalHandle() {
   handle.setAttribute("aria-label", `Global position X ${style.x.toFixed(1)}%, Y ${style.y.toFixed(1)}%. Drag or use arrow keys; Shift moves faster.`);
 }
 
+// Freeze the inline picture as the typography reference while fullscreen is open.
+// Picture, wrapping, padding and outline then scale together; exports use the same reference.
+function captionReferenceHeight(bounds = getMediaBounds()) {
+  const shell = $("previewShell");
+  const expanded = fullscreenTransition || document.fullscreenElement === shell || shell.classList.contains("fullscreen-fallback");
+  if (!expanded && bounds.height > 0) inlineCaptionHeight = bounds.height;
+  return inlineCaptionHeight || bounds.height || 1080;
+}
+
 const measureContext = document.createElement("canvas").getContext("2d");
 function renderPreview() {
   const i = activeBlock();
@@ -615,15 +625,16 @@ function renderPreview() {
   }
   const active = blocks.filter((b, index) => isShown(index) && video.currentTime >= b.start && video.currentTime < b.end);
   const bounds = getMediaBounds(), wrap = $("videoWrap").getBoundingClientRect();
+  const captionScale = bounds.height / captionReferenceHeight(bounds);
   $("gapNotice").classList.toggle("hidden", !video.paused || Boolean(exportController) || active.length > 0 || !blocks.length);
   $("previewSelected").disabled = !blocks[selected] || !mediaFile || Boolean(exportController);
   updateGlobalHandle();
-  const key = JSON.stringify([active, style, bounds.width, bounds.height, bounds.left - wrap.left, bounds.top - wrap.top, selected, activeTab, Boolean(exportController)]);
+  const key = JSON.stringify([active, style, bounds.width, bounds.height, bounds.left - wrap.left, bounds.top - wrap.top, selected, activeTab, Boolean(exportController), captionScale]);
   if (key === shownKey) return;
   shownKey = key;
   overlay.replaceChildren();
-  const layouts = captionLayouts(measureContext, active, style, bounds.width, bounds.height);
-  renderedCaptionSizes.clear(); layouts.forEach(layout => renderedCaptionSizes.set(layout.cue.id, layout.size));
+  const layouts = captionLayouts(measureContext, active, style, bounds.width, bounds.height, captionScale);
+  renderedCaptionSizes.clear(); layouts.forEach(layout => renderedCaptionSizes.set(layout.cue.id, layout.size / captionScale));
   updateStyleFeedback();
   $("layoutNotice").classList.toggle("hidden", !layouts.some(layout => layout.dense));
   for (const layout of layouts) {
@@ -636,7 +647,7 @@ function renderPreview() {
       font: `${fontSpec(b, style, layout.size)}` , lineHeight: "1.2", width: `${layout.boxWidth}px`, maxWidth: "none",
       padding: `${layout.padY}px ${layout.padX}px`, color: style.color,
       whiteSpace: "pre", textShadow: "none", borderRadius: "0",
-      webkitTextStroke: `${style.outlineWidth * 2}px ${style.outline}`, paintOrder: "stroke fill",
+      webkitTextStroke: `${style.outlineWidth * 2 * captionScale}px ${style.outline}`, paintOrder: "stroke fill",
       background: style.box ? `rgba(${hexToRgb(style.boxColor)}, ${style.boxOpacity})` : "transparent"
     });
     node.dataset.x = layout.x / bounds.width * 100;
@@ -657,8 +668,8 @@ function keepInside(middle, size, start, length, margin) {
 
 function getMediaBounds() {
   const wrap = $("videoWrap").getBoundingClientRect();
-  if (!video.classList.contains("hidden") && video.videoWidth && video.videoHeight) {
-    const videoRatio = video.videoWidth / video.videoHeight;
+  if (!video.classList.contains("hidden")) {
+    const videoRatio = video.videoWidth && video.videoHeight ? video.videoWidth / video.videoHeight : AUDIO_EXPORT_WIDTH / AUDIO_EXPORT_HEIGHT;
     const wrapRatio = wrap.width / wrap.height;
     let w = wrap.width, h = wrap.height, l = wrap.left, t = wrap.top;
     if (wrapRatio > videoRatio) {
@@ -1301,8 +1312,14 @@ function updatePlayhead() {
   $("previewSeek").max = playable || 60; $("previewSeek").value = cur;
   $("previewSeek").setAttribute("aria-valuetext", `${fmt(cur)} of ${fmt(playable)}`);
   $("previewTime").textContent = `${fmt(cur)} / ${fmt(playable)}`;
-  $("previewMute").textContent = video.muted ? "Unmute" : "Mute";
-  $("previewMute").setAttribute("aria-pressed", String(video.muted));
+  if (video.volume > 0) lastAudibleVolume = video.volume;
+  const silent = video.muted || video.volume === 0;
+  const volume = Math.round((silent ? 0 : video.volume) * 100);
+  $("previewVolume").value = volume;
+  $("previewVolumeValue").textContent = `${volume}%`;
+  $("previewVolume").setAttribute("aria-valuetext", `${volume}%`);
+  $("previewMute").textContent = silent ? "Unmute" : "Mute";
+  $("previewMute").setAttribute("aria-pressed", String(silent));
   followPlayhead();
 }
 
@@ -1587,7 +1604,18 @@ $("previewSeek").oninput = e => {
   linePlaybackEnd = null; video.currentTime = Math.max(0, Math.min(video.duration, Number(e.target.value)));
   updatePlayhead(); renderPreview();
 };
-$("previewMute").onclick = () => { video.muted = !video.muted; updatePlayhead(); };
+$("previewVolume").oninput = e => {
+  video.volume = Math.max(0, Math.min(1, Number(e.target.value) / 100));
+  if (video.volume > 0) video.muted = false;
+  updatePlayhead();
+};
+$("previewMute").onclick = () => {
+  if (video.muted || video.volume === 0) {
+    if (video.volume === 0) video.volume = lastAudibleVolume;
+    video.muted = false;
+  } else video.muted = true;
+  updatePlayhead();
+};
 $("previewSelected").onclick = () => { if (blocks[selected] && mediaFile) { video.pause(); selectBlock(selected, true); } };
 video.addEventListener("volumechange", updatePlayhead);
 video.addEventListener("pause", renderPreview);
@@ -1648,12 +1676,15 @@ document.querySelectorAll(".tab-button").forEach(btn => {
 
 $("fullscreen").onclick = async () => {
   const wrap = $("previewShell");
+  if (!document.fullscreenElement && !wrap.classList.contains("fullscreen-fallback")) inlineCaptionHeight = getMediaBounds().height;
+  fullscreenTransition = true;
   try {
     if (document.fullscreenElement) await document.exitFullscreen();
     else if (wrap.classList.contains("fullscreen-fallback")) wrap.classList.remove("fullscreen-fallback");
     else if (wrap.requestFullscreen) await wrap.requestFullscreen();
     else wrap.classList.add("fullscreen-fallback");
   } catch { wrap.classList.toggle("fullscreen-fallback"); }
+  finally { fullscreenTransition = false; }
   shownKey = ""; renderPreview();
 };
 document.addEventListener("fullscreenchange", () => { shownKey = ""; renderPreview(); });
@@ -1711,6 +1742,7 @@ $("stylePanel").addEventListener("focusout", () => { styleEditTarget = null; });
 function setStyle(changes, target) {
   beginStyleEdit(target);
   Object.assign(style, changes);
+  if ("weight" in changes) [...blocks, ...manualDraft].forEach(cue => delete cue.weight);
   updateStyleControls();
   if ("font" in changes || "weight" in changes || "italic" in changes) refreshFonts();
   renderPreview();
@@ -1722,6 +1754,7 @@ function setStyle(changes, target) {
   bindBoundedNumber(input, { min, max, get: () => style[key], apply: value => setStyle({ [key]: value }, input), digits: ["x", "y"].includes(key) ? 1 : 0 });
   input.addEventListener("wheel", () => { if (document.activeElement === input) input.blur(); }, { passive: true });
 });
+$("applyWeightAll").onclick = e => { styleEditTarget = null; setStyle({ weight: style.weight }, e.currentTarget); styleEditTarget = null; status(`Every line now uses weight ${style.weight}. Undo restores individual weights.`); };
 $("applySizeAll").onclick = () => { pushUndo(); blocks.forEach(b => delete b.size); renderPreview(); renderInspector(); status(`All lines now inherit the default size ${style.size}. Undo restores custom sizes.`); };
 $("centerGlobalPosition").onclick = e => { setStyle({ x: 50, y: 50 }, e.currentTarget); syncStyleInputs(); };
 $("useSelectedGlobalPosition").onclick = () => { if (blocks[selected]) resetCueStyle(blocks[selected], ["x", "y"]); };
@@ -1904,7 +1937,7 @@ async function waitForFonts() {
 // Render frames on an explicit 30 fps clock, including time zero. Seeking never edits saved cues.
 async function recordCanvasVideo(canvas, ctx, vw, vh, signal) {
   const originalTime = video.currentTime;
-  const previewHeight = getMediaBounds().height;
+  const previewHeight = captionReferenceHeight();
   const total = video.duration;
   if (!Number.isFinite(total) || total <= 0) throw Error("The media duration is unavailable. Reopen the source file.");
   video.pause(); linePlaybackEnd = null;

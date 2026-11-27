@@ -29,7 +29,7 @@ export const qa = {
   },
   fmt, loadMedia, sanitizeBlocks, renderAll, renderPreview, setZoom, setActiveTab, moveLine,
   snapshot, undo, redo, autosave, startTapAlong, finishTapAlong, unloadMedia, STORAGE_KEY, sessionStore,
-  selectBlock, renderManualDraft, waitForFonts, loadFFmpeg,
+  selectBlock, renderManualDraft, waitForFonts, loadFFmpeg, getMediaBounds, captionReferenceHeight,
   pauseAutosaveTimer: () => clearInterval(autosaveTimer),
   simulateTap: () => { const b = blocks[0]; b.start = 1; b.end = 4.9; tap.pending.delete(0); tap.touched.add(b.id); tap.position = 1; },
   deferAI: () => { const original = loadAligner; let resolve; loadAligner = () => new Promise(r => resolve=r); return () => { loadAligner=original; resolve(); }; },
@@ -314,6 +314,9 @@ def main():
           const italic=document.getElementById('styleItalic');italic.checked=true;italic.dispatchEvent(new Event('change',{bubbles:true}));await qa.waitForFonts();
           const {fontSpec}=await import('/caption-layout.js');
           assert(fontSpec(qa.state().blocks[0],qa.state().style,36).startsWith('italic 400'),'global font style not inherited');
+          assert(qa.state().blocks.every(b=>b.weight===undefined),'global weight did not update every cue');
+          assert(fontSpec(qa.state().blocks[1],qa.state().style,36).startsWith('400'),'global weight did not replace prior local weight');
+          qa.selectBlock(1,false);const localWeight=document.getElementById('cueWeight');localWeight.value='600';localWeight.dispatchEvent(new Event('change',{bubbles:true}));await qa.waitForFonts();
           assert(fontSpec(qa.state().blocks[1],qa.state().style,36).startsWith('600'),'cue override changed');
           const restored=qa.sanitizeBlocks(JSON.parse(JSON.stringify(qa.state().blocks)));
           assert(restored[1].weight===600&&restored[1].italic===false&&restored[1].font==='serif','font override persistence');
@@ -441,21 +444,48 @@ def main():
         test('C4-LS06 input arrow keys retain native editing', '''
           assert(JSON.stringify(qa.state().blocks)===window.beforeFieldArrow,'field arrow triggered timeline shortcut');
         ''')
+        test('Preview volume supports intermediate levels and restores level after mute', '''
+          const video=document.getElementById('video'),slider=document.getElementById('previewVolume');
+          for(const level of [17,45,83]){slider.value=level;slider.dispatchEvent(new Event('input',{bubbles:true}));assert(Math.abs(video.volume-level/100)<.001&&!video.muted,'volume slider only toggles mute');assert(document.getElementById('previewVolumeValue').textContent===level+'%','volume level feedback');}
+          document.getElementById('previewMute').click();assert(video.muted&&slider.value==='0','mute did not reflect silence');
+          document.getElementById('previewMute').click();assert(!video.muted&&slider.value==='83'&&Math.abs(video.volume-.83)<.001,'unmute lost previous volume');
+          slider.value=0;slider.dispatchEvent(new Event('input',{bubbles:true}));document.getElementById('previewMute').click();assert(!video.muted&&Math.abs(video.volume-.83)<.001,'restore from zero lost volume');
+          document.getElementById('previewMute').click();slider.value=32;slider.dispatchEvent(new Event('input',{bubbles:true}));assert(!video.muted&&Math.abs(video.volume-.32)<.001,'dragging slider while muted did not restore sound');
+        ''')
+        test('Global weight updates first two custom lines, other cues and saved data', '''
+          qa.reset([{text:'First English',start:0,end:4,weight:800,font:'serif',x:25,y:30,size:48,italic:true},{text:'Երկրորդ տող',start:0,end:4,weight:600,font:'sans',x:65,y:65},{text:'Third',start:4,end:8}],{style:{weight:800}});
+          const video=document.getElementById('video');video.currentTime=1;await qa.waitForMedia(video,'seeked',()=>!video.seeking);qa.setActiveTab('style');
+          const before=qa.state();const input=document.getElementById('styleWeight');input.value='400';input.dispatchEvent(new Event('change',{bubbles:true}));await qa.waitForFonts();qa.renderPreview();
+          assert(qa.state().style.weight===400&&qa.state().blocks.every(b=>b.weight===undefined),'some cue weights still override global weight');
+          assert([...document.querySelectorAll('#overlay .subtitle-overlay')].every(n=>getComputedStyle(n).fontWeight==='400'),'first two rendered weights unchanged');
+          const {fontSpec}=await import('/caption-layout.js');assert(qa.state().blocks.every(b=>/^(italic )?400 /.test(fontSpec(b,qa.state().style,36))),'export font weight differs');
+          assert(qa.state().blocks[0].font==='serif'&&qa.state().blocks[0].x===25&&qa.state().blocks[0].size===48&&qa.state().blocks[0].italic===true,'global weight changed unrelated styles');
+          await qa.autosave(true);const saved=JSON.parse(localStorage.getItem(qa.STORAGE_KEY));assert(saved.style.weight===400&&saved.blocks.every(b=>b.weight===undefined),'saved weight inconsistent');
+          qa.undo();assert(qa.state().style.weight===800&&qa.state().blocks[0].weight===800&&qa.state().blocks[1].weight===600,'global weight undo did not restore overrides');qa.redo();
+          video.currentTime=5;await qa.waitForMedia(video,'seeked',()=>!video.seeking);qa.renderPreview();assert(getComputedStyle(document.querySelector('#overlay .subtitle-overlay')).fontWeight==='400','later line missed weight update');
+          qa.selectBlock(0,true);const local=document.getElementById('cueWeight');local.value='600';local.dispatchEvent(new Event('change',{bubbles:true}));await qa.waitForFonts();
+          document.getElementById('applyWeightAll').click();await qa.waitForFonts();assert(qa.state().blocks.every(b=>b.weight===undefined)&&qa.state().style.weight===400,'reapply current global weight failed');
+        ''')
+        test('Fullscreen preserves caption proportions, wrapping and export geometry', '''
+          qa.reset([{text:'English caption near the wrapping boundary with more words',start:0,end:12},{text:'Հայերեն տեքստ և երկրորդ տող',start:0,end:12}],{style:{size:40,box:true,outlineWidth:2,y:86}});
+          const video=document.getElementById('video');video.currentTime=1;await qa.waitForMedia(video,'seeked',()=>!video.seeking);await qa.waitForFonts();qa.renderPreview();
+          const original=qa.state();const reference=qa.captionReferenceHeight();
+          const sample=()=>{const bounds=qa.getMediaBounds();return [...document.querySelectorAll('#overlay .subtitle-overlay')].map(n=>{const r=n.getBoundingClientRect(),css=getComputedStyle(n);return {id:n.dataset.cueId,text:n.textContent,font:parseFloat(css.fontSize)/bounds.height,width:r.width/bounds.width,height:r.height/bounds.height,x:(r.x+r.width/2-bounds.left)/bounds.width,y:(r.y+r.height/2-bounds.top)/bounds.height,stroke:parseFloat(css.webkitTextStrokeWidth)/bounds.height};});};
+          const inline=sample();await document.getElementById('fullscreen').onclick();await new Promise(r=>setTimeout(r,200));qa.renderPreview();
+          assert(Math.abs(qa.captionReferenceHeight()-reference)<.01,'fullscreen changed caption design height');
+          const expanded=sample();for(const a of inline){const b=expanded.find(n=>n.id===a.id);assert(b.text===a.text,'fullscreen changed wrapping');for(const key of ['font','width','height','x','y','stroke'])assert(Math.abs(a[key]-b[key])<.003,'fullscreen changed caption '+key+': '+a[key]+' vs '+b[key]);}
+          const {captionLayouts}=await import('/caption-layout.js'),canvas=document.createElement('canvas'),ctx=canvas.getContext('2d');
+          const exportLayouts=captionLayouts(ctx,qa.state().blocks,qa.state().style,320,180,180/reference);
+          for(const a of inline){const b=exportLayouts.find(l=>l.cue.id===a.id);assert(b.lines.join('\\n')===a.text&&Math.abs(b.size/180-a.font)<.001,'export differs from inline/fullscreen');}
+          await document.getElementById('fullscreen').onclick();await new Promise(r=>setTimeout(r,100));qa.renderPreview();
+          const restored=sample();for(const a of inline){const b=restored.find(n=>n.id===a.id);assert(a.text===b.text&&Math.abs(a.font-b.font)<.001,'leaving fullscreen changed typography');}
+          assert(JSON.stringify(qa.state().blocks)===JSON.stringify(original.blocks)&&qa.state().style.size===40,'fullscreen changed saved sizes');
+        ''')
         test('LS-03 actual canvas recording retains opening and overlap captions', '''
-          // A short, real video fixture generated inside the browser.
-          const source=document.createElement('canvas');source.width=320;source.height=180;
-          const sourceCtx=source.getContext('2d'), stream=source.captureStream(30), chunks=[];
-          sourceCtx.fillStyle='#103050';sourceCtx.fillRect(0,0,320,180);
-          const audioContext=new AudioContext(), destination=audioContext.createMediaStreamDestination(), oscillator=audioContext.createOscillator();
-          oscillator.connect(destination);oscillator.start();stream.addTrack(destination.stream.getAudioTracks()[0]);
-          const recorder=new MediaRecorder(stream,{mimeType:'video/webm'});
-          recorder.ondataavailable=e=>chunks.push(e.data);
-          const stopped=new Promise(r=>recorder.onstop=r);
-          recorder.start(); const start=performance.now();
-          await new Promise(resolve=>{
-            const tick=()=>{const t=(performance.now()-start)/1000;sourceCtx.fillStyle=t<.5?'#103050':t<1?'#502010':'#105020';sourceCtx.fillRect(0,0,320,180);if(t<1.6)requestAnimationFrame(tick);else resolve()};tick();
-          });recorder.stop();await stopped;stream.getTracks().forEach(t=>t.stop());oscillator.stop();await audioContext.close();
-          const file=new File(chunks,'clock.webm',{type:'video/webm'});window.qaFixture=file;
+          // Fixed synthetic VP8/Opus fixture: color changes and a beep, no user media.
+          // Pinning encoded bytes avoids MediaRecorder startup/decoding flakiness in the test itself.
+          const fixture=await(await fetch('/tests/fixtures/clock.webm')).arrayBuffer();
+          const file=new File([fixture],'clock.webm',{type:'video/webm'});window.qaFixture=file;
           qa.loadMedia(file);const video=document.getElementById('video');
           await qa.waitForMedia(video,'loadeddata',()=>video.readyState>=2);
           qa.reset([{text:'OPEN',start:0,end:.1},{text:'BETA',start:.5,end:1.4},{text:'ALPHA',start:.55,end:1.45}]);
@@ -491,6 +521,15 @@ def main():
           const short=await encodeFrames({width:320,height:180,duration:.08,draw:async()=>canvas,signal:new AbortController().signal,progress:()=>{}});
           assert(new DataView(await short.blob.arrayBuffer()).getUint32(24,true)===3,'sub-250ms frames lost');
         ''')
+        test('Video fullscreen preserves English/Armenian typography', '''
+          qa.reset([{text:'Landscape English line with wrapping words',start:0,end:12},{text:'Հայերեն տեքստ և երկրորդ տող',start:0,end:12}],{style:{size:40,box:true,outlineWidth:2}});
+          const video=document.getElementById('video');video.currentTime=.6;await qa.waitForMedia(video,'seeked',()=>!video.seeking);await qa.waitForFonts();qa.renderPreview();
+          const read=()=>{const h=qa.getMediaBounds().height;return [...document.querySelectorAll('#overlay .subtitle-overlay')].map(n=>({id:n.dataset.cueId,text:n.textContent,font:parseFloat(getComputedStyle(n).fontSize)/h}));};
+          const before=read(),reference=qa.captionReferenceHeight();await document.getElementById('fullscreen').onclick();await new Promise(r=>setTimeout(r,100));qa.renderPreview();
+          const after=read();for(const a of before){const b=after.find(n=>n.id===a.id);assert(a.text===b.text&&Math.abs(a.font-b.font)<.001,'video fullscreen changed caption appearance');}
+          assert(Math.abs(reference-qa.captionReferenceHeight())<.01,'video fullscreen changed reference height');
+          await document.getElementById('fullscreen').onclick();qa.renderPreview();
+        ''')
         test('LS-18 export locks source changes and cancels during converter loading', '''
           const originalName=qa.state().savedMediaName;
           const restore=qa.deferConverter();const button=document.getElementById('exportVideo');
@@ -507,6 +546,7 @@ def main():
         ''')
         if args.mp4:
             test('full MP4 conversion with original audio and sampled caption boundary', '''
+              qa.reset([{text:'OPEN',start:0,end:.1},{text:'BETA',start:.5,end:1.4},{text:'ALPHA',start:.55,end:1.45}]);
               const captured=qa.captureExport();
               await document.getElementById('exportVideo').onclick({preventDefault(){},stopPropagation(){}});
               const result=captured.get();captured.restore();
@@ -548,6 +588,13 @@ def main():
                 const total=video.duration;
                 if(variant.portrait)assert(video.videoWidth%2===1,'portrait fixture did not reproduce odd display width: '+video.videoWidth);
                 qa.reset([{text:'Opening',start:0,end:.3},{text:'TAIL Հայերեն',start:1,end:total}],{style:{font:'montserrat',weight:600,italic:true}});
+                if(variant.portrait){
+                  video.currentTime=1.1;await qa.waitForMedia(video,'seeked',()=>!video.seeking);qa.renderPreview();
+                  const before=document.querySelector('#overlay .subtitle-overlay'),text=before.textContent,ratio=parseFloat(getComputedStyle(before).fontSize)/qa.getMediaBounds().height;
+                  await document.getElementById('fullscreen').onclick();await new Promise(r=>setTimeout(r,100));qa.renderPreview();
+                  const after=document.querySelector('#overlay .subtitle-overlay');assert(after.textContent===text&&Math.abs(parseFloat(getComputedStyle(after).fontSize)/qa.getMediaBounds().height-ratio)<.001,'portrait fullscreen changed typography');
+                  await document.getElementById('fullscreen').onclick();qa.renderPreview();
+                }
                 const captured=qa.captureExport();await document.getElementById('exportVideo').onclick({preventDefault(){},stopPropagation(){}});
                 const result=captured.get();captured.restore();assert(result,'export failed '+variant.name+': '+document.getElementById('status').textContent);
                 await fetch('/'+variant.name+'-export.mp4',{method:'POST',body:result.blob});

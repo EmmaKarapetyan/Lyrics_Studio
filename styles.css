@@ -302,6 +302,10 @@ button:disabled {
 .preview-shell:fullscreen video, .preview-shell.fullscreen-fallback video { height: 100%; max-height: none; }
 .preview-transport { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 10px; background: #171b24; flex-shrink: 0; }
 .preview-transport input[type=range] { flex: 1; min-width: 80px; }
+.preview-volume { display: flex; align-items: center; gap: 6px; font-size: 12px; color: #d9dce4; }
+.preview-transport #previewSeek { flex: 1 1 140px; }
+.preview-transport #previewVolume { flex: 0 0 90px; width: 90px; min-width: 60px; }
+.preview-volume output { min-width: 4ch; text-align: right; font-variant-numeric: tabular-nums; }
 .preview-message { padding: 10px 0; color: #ccd4e8; }
 .global-position-handle { position: absolute; transform: translate(-50%,-50%); z-index: 2; display: flex; justify-content: center; align-items: center; width: 28px; height: 28px; padding: 0; background: #12365b88; border: 1px solid #7cc4ff; border-radius: 50%; color: #c9e6ff; cursor: move; touch-action: none; }
 .global-position-handle span { font-size: 21px; line-height: 1; }
