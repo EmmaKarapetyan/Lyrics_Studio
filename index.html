@@ -53,7 +53,7 @@
         <div class="field"><label>Timing</label><div class="row"><button type="button" class="primary grow" id="generate">Time with AI</button></div><div class="row" style="margin-top:7px"><button type="button" class="ghost grow" id="tapAlong">Tap along</button><button type="button" class="ghost grow" id="manualTiming">Split evenly</button></div><div class="hint" style="margin-top:7px"><b>Time with AI</b> listens to the song and finds when each line of your lyrics is sung. AI timing supports Latin, Armenian and Cyrillic scripts. Other scripts need Tap along or Split evenly; mixed or guessed lines are marked for review. The first time, it downloads a 300 MB model, which can take a few minutes; after that the browser keeps it.<br><b>Tap along</b> plays the song while you hold a button during each line. It takes one listen and is the most exact way when the AI gets lines wrong.<br><b>Split evenly</b> gives every line the same length, so you can set the times yourself.</div><div id="manualEditor"></div></div>
         <div id="status" class="status" style="margin-top:10px" role="status" aria-live="polite">Ready. Your work is saved in this browser automatically.</div><div class="progress"><i id="progress"></i></div>
         <div id="storageNotice" class="edit-notice hidden" role="alert">Another tab saved a different version. This tab is kept as a recovery draft. Download it, or choose to continue autosaving from this tab.<div><button type="button" class="ghost" id="downloadLocalDraft">Download this tab’s project</button><button type="button" class="primary" id="takeOverAutosave">Use this tab for autosave</button></div></div>
-        <details id="browserRecovery" class="more hidden"><summary>Recover saved browser drafts</summary><label>Saved draft<select id="recoveryDraft"></select></label><button type="button" class="ghost" id="restoreRecovery">Open selected draft</button></details>
+        <details id="browserRecovery" class="more hidden"><summary>Recover saved browser drafts</summary><label>Saved draft<select id="recoveryDraft"></select></label><div class="hint">Preview the selected copy before opening it. Your current edits stay in place until you choose Open.</div><pre id="recoveryPreview" class="recovery-preview" aria-label="Selected draft preview" tabindex="0"></pre><button type="button" class="ghost" id="restoreRecovery">Open selected draft</button></details>
       </div>
     </aside>
     <div class="main-editor">
@@ -86,6 +86,7 @@
             <button type="button" class="ghost" id="addBlock">+ Add line</button>
           </div>
           <div class="panel-body tab-panel-body">
+            <div id="addLineNotice" class="edit-notice hidden" role="status"></div>
             <div id="timingNotice" class="edit-notice hidden" role="status"></div>
             <div class="tab-content active" data-panel="selected" role="tabpanel" aria-labelledby="tab-selected" id="inspector"><div class="hint">Time your lyrics or select a line to edit it.</div></div>
             <div class="tab-content" data-panel="style" role="tabpanel" aria-labelledby="tab-style" id="stylePanel">
@@ -98,8 +99,8 @@
               <h3 class="style-section-title">Typography</h3>
               <label>Global font<select id="styleFont"><option value="sans">Noto Sans (English / Armenian)</option><option value="serif">Noto Serif (English / Armenian)</option></select></label>
               <div id="fontAvailabilityHint" class="hint"></div>
-              <div class="editor-row"><label>Global weight (all lines)<select id="styleWeight"><option value="400">Regular</option><option value="600">Semibold</option><option value="800" selected>Extra bold</option></select></label><label class="style-check"><input id="styleItalic" type="checkbox"> Italic</label></div>
-              <div class="hint">Global weight updates every line, including custom weights. You can set a local weight afterward.</div><button type="button" class="ghost" id="applyWeightAll">Apply current weight to all lines</button>
+              <div class="editor-row"><label>Default weight<select id="styleWeight"><option value="400">Regular</option><option value="600">Semibold</option><option value="800" selected>Extra bold</option></select></label><label class="style-check"><input id="styleItalic" type="checkbox"> Italic</label></div>
+              <div class="hint">Default weight affects inheriting lines. Custom weights stay unchanged until you apply this weight to all lines. Undo restores them.</div><button type="button" class="ghost" id="applyWeightAll">Apply current weight to all lines</button>
               <div class="hint">Choose from Armenian fonts with their own letterforms, including modern, monospaced, vintage and dotted styles. Latin-only fonts are listed separately.</div>
               <div id="fontOverrideNotice" class="hint hidden"></div><button type="button" class="ghost" id="applyFontAll">Apply font to all lines</button>
               <details class="more" id="armenianFontSamples"><summary>Compare Armenian fonts</summary><div class="hint">Samples use regular weight.</div><div id="armenianFontSampleList" class="font-sample-list"></div></details>
@@ -125,8 +126,8 @@
     </section>
   </section>
   <footer class="page-end">
-    <button type="button" class="danger" id="clearAll">Clear everything</button>
-    <span class="hint">Removes the video or song, the lyrics, all lines and the style, so you can start a new video. <b>Undo</b> brings it all back.</span>
+    <button type="button" class="danger" id="clearAll" aria-describedby="clearProjectHint">Clear everything</button>
+    <span id="clearProjectHint" class="hint">Clears the current project: media, lyrics, lines and style. Saved browser recovery copies are kept. <b>Undo</b> brings the project back.</span>
   </footer>
   <div class="float-undo hidden" id="floatUndo" role="group" aria-label="Undo and redo">
     <button type="button" class="ghost" id="floatUndoButton" title="Undo (Ctrl+Z)" disabled>↶ Undo</button>

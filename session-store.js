@@ -26,8 +26,8 @@ export class SessionStore {
       return JSON.parse(local || this.baseline || "null");
     } catch { return null; }
   }
-  preserve(json, id = this.writer) {
-    const value = { data: JSON.parse(json), savedAt: new Date().toISOString() };
+  preserve(json, id = this.writer, kind = "conflict") {
+    const value = { data: JSON.parse(json), savedAt: new Date().toISOString(), kind };
     this.storage?.setItem(this.key + ".recovery." + id, JSON.stringify(value));
   }
   observe(raw, json) {
@@ -47,7 +47,7 @@ export class SessionStore {
           this.conflict = true; this.preserve(json);
           return { conflict: true };
         }
-        if (force && current && payload(current) !== json) this.preserve(payload(current), crypto.randomUUID());
+        if (force && current && payload(current) !== json) this.preserve(payload(current), crypto.randomUUID(), "previous");
         const envelope = { ...JSON.parse(json), _save: { writer: this.writer, revision: crypto.randomUUID(), savedAt: new Date().toISOString() } };
         const raw = JSON.stringify(envelope);
         this.storage.setItem(this.key, raw);
@@ -70,6 +70,6 @@ export class SessionStore {
         } catch { /* skip a damaged backup */ }
       }
     } catch { /* storage unavailable */ }
-    return result.sort((a, b) => b.savedAt.localeCompare(a.savedAt));
+    return result.sort((a, b) => b.savedAt.localeCompare(a.savedAt) || a.key.localeCompare(b.key));
   }
 }

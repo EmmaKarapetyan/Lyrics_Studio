@@ -1634,19 +1634,44 @@ $("prevBlock").onclick = () => stepBlock(-1);
 $("nextBlock").onclick = () => stepBlock(1);
 
 $("addBlock").onclick = () => {
-  pushUndo();
   const end = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : duration();
-  const t = Math.min(video.currentTime || 0, Math.max(0, end - Math.min(.05, end)));
-  const block = { id: crypto.randomUUID(), text: "New lyric line", start: t, end: Math.min(end, t + 2) };
-  clampBlock(block);
+  const t = Math.max(0, Math.min(video.currentTime || 0, end));
+  if (end - t < 1 - 1e-7) {
+    const notice = $("addLineNotice"), start = Math.max(0, end - 2), revision = projectRevision;
+    const [candidate] = assignLanes([{ text: "New lyric line", start, end }, ...blocks.map(cue => ({ ...cue }))]);
+    notice.classList.remove("hidden");
+    notice.innerHTML = `<p>${end - t < .01 ? "There is no room" : `Only ${(end - t).toFixed(2)} s remains`} after the playhead. No line was added. You can add a ${(end - start).toFixed(2)} s line ending at ${fmt(end)} in free lane ${candidate.lane + 1}, or move the playhead earlier.</p><button type="button" class="primary" id="addEndingLine">Add ${(end - start).toFixed(2)} s line in lane ${candidate.lane + 1}</button><button type="button" class="ghost" id="moveForNewLine">Move playhead to ${fmt(start)}</button><button type="button" class="ghost" id="cancelAddLine">Cancel</button>`;
+    $("addEndingLine").onclick = () => {
+      if (revision !== projectRevision) { notice.classList.add("hidden"); return status("The project changed. Click Add line again to choose its timing."); }
+      addNewLine(start, end);
+    };
+    $("moveForNewLine").onclick = () => {
+      notice.classList.add("hidden");
+      if (revision !== projectRevision) return status("The project changed. Click Add line again to choose its timing.");
+      if (!mediaFile) return status("Choose the media to move the playhead.");
+      video.pause(); video.currentTime = start; updatePlayhead(); renderPreview();
+      status(`Playhead moved to ${fmt(start)}. Click Add line when ready; no line was added.`);
+    };
+    $("cancelAddLine").onclick = () => { notice.classList.add("hidden"); $("addBlock").focus(); };
+    status("Not enough time remains for a readable caption. Choose an option beside Add line.");
+    return;
+  }
+  addNewLine(t, Math.min(end, t + 2));
+};
+
+function addNewLine(start, end) {
+  $("addLineNotice").classList.add("hidden");
+  pushUndo();
+  const block = { id: crypto.randomUUID(), text: "New lyric line", start, end };
   blocks.push(block);
   selected = blocks.length - 1;
   setActiveTab("selected");
   renderAll();
+  status(`Added a ${(end - start).toFixed(2)} s line at ${fmt(start)}–${fmt(end)} in lane ${block.lane + 1}. Other lines were kept. Undo removes it.`);
   // Select the placeholder text so typing replaces it.
   const editor = $("editText");
   if (editor) { editor.focus(); editor.select(); }
-};
+}
 
 $("loadText").onclick = () => $("textFile").click();
 $("textFile").onchange = async e => {
@@ -1727,8 +1752,7 @@ $("cancelExport").onclick = () => {
 // Global style
 // ---------------------------------------------------------------------------
 
-// Global defaults are saved and undoable. Position, font and size preserve cue overrides;
-// the explicit Apply default size to all lines action replaces custom sizes.
+// Global defaults preserve cue overrides. Explicit Apply actions replace one style group.
 function fontOptions() {
   const option = id => `<option value="${id}">${FONT_NAMES[id]}</option>`;
   return `<optgroup label="Armenian — native letterforms">${ARMENIAN_FONT_IDS.map(option).join("")}</optgroup><optgroup label="Latin fonts — shared Armenian fallback">${Object.keys(FONT_NAMES).filter(id => !ARMENIAN_FONT_IDS.includes(id)).map(option).join("")}</optgroup>`;
@@ -1762,7 +1786,6 @@ $("stylePanel").addEventListener("focusout", () => { styleEditTarget = null; });
 function setStyle(changes, target) {
   beginStyleEdit(target);
   Object.assign(style, changes);
-  if ("weight" in changes) [...blocks, ...manualDraft].forEach(cue => delete cue.weight);
   updateStyleControls();
   if ("font" in changes || "weight" in changes || "italic" in changes) refreshFonts();
   renderPreview();
@@ -1775,7 +1798,7 @@ function setStyle(changes, target) {
   input.addEventListener("wheel", () => { if (document.activeElement === input) input.blur(); }, { passive: true });
 });
 $("applyFontAll").onclick = () => { pushUndo(); [...blocks, ...manualDraft].forEach(cue => delete cue.font); renderPreview(); renderInspector(); refreshFonts(); status("Every line now uses the selected global font. Undo restores individual fonts."); };
-$("applyWeightAll").onclick = e => { styleEditTarget = null; setStyle({ weight: style.weight }, e.currentTarget); styleEditTarget = null; status(`Every line now uses weight ${style.weight}. Undo restores individual weights.`); };
+$("applyWeightAll").onclick = () => { styleEditTarget = null; pushUndo(); [...blocks, ...manualDraft].forEach(cue => delete cue.weight); renderPreview(); renderInspector(); refreshFonts(); status(`Every line now uses weight ${style.weight}. Undo restores individual weights.`); };
 $("applySizeAll").onclick = () => { pushUndo(); blocks.forEach(b => delete b.size); renderPreview(); renderInspector(); status(`All lines now inherit the default size ${style.size}. Undo restores custom sizes.`); };
 $("centerGlobalPosition").onclick = e => { setStyle({ x: 50, y: 50 }, e.currentTarget); syncStyleInputs(); };
 $("useSelectedGlobalPosition").onclick = () => { if (blocks[selected]) resetCueStyle(blocks[selected], ["x", "y"]); };
@@ -2114,14 +2137,27 @@ function updateRecoveryControls() {
   const recoveries = sessionStore.recoveries(), select = $("recoveryDraft");
   const selectedKey = select.value;
   select.replaceChildren();
-  for (const item of recoveries) {
+  for (const [index, item] of recoveries.entries()) {
     const option = document.createElement("option"); option.value = item.key;
-    option.textContent = `${new Date(item.savedAt).toLocaleString()} — ${item.data.mediaName || "Untitled project"} — ${item.data.blocks?.length || 0} lines`;
+    const kind = item.kind === "previous" ? "Previous version" : item.kind === "conflict" ? "Conflict copy" : "Saved copy";
+    const cues = [item.data.blocks, item.data.manualDraft].filter(Array.isArray).flat();
+    const snippet = shorten(cues.map(cue => cue?.text).filter(Boolean).join(" · ") || item.data.lyrics || "", 65);
+    option.textContent = `Version ${index + 1} · ${kind} · ${new Date(item.savedAt).toLocaleString()} — ${item.data.mediaName || "Untitled project"} — ${item.data.blocks?.length || 0} lines${snippet ? ` — ${snippet}` : ""}`;
     select.appendChild(option);
   }
   if (recoveries.some(item => item.key === selectedKey)) select.value = selectedKey;
   $("browserRecovery").classList.toggle("hidden", !recoveries.length);
+  previewRecovery();
 }
+function previewRecovery() {
+  const item = sessionStore.recoveries().find(item => item.key === $("recoveryDraft").value);
+  const preview = $("recoveryPreview");
+  if (!item) { preview.textContent = ""; return; }
+  const describe = cue => `${fmt(cue?.start)}–${fmt(cue?.end)}  ${String(cue?.text ?? "")}`;
+  const lines = key => Array.isArray(item.data[key]) ? item.data[key].map(describe) : [];
+  preview.textContent = [`Media: ${item.data.mediaName || "Untitled project"}`, `Saved: ${new Date(item.savedAt).toLocaleString()}`, `Copy: ${item.key.split(".recovery.").at(-1)}`, "", "Lyrics:", item.data.lyrics || "(none)", "", "Timed lines:", ...lines("blocks"), "", "Uncommitted lines:", ...lines("manualDraft")].join("\n");
+}
+$("recoveryDraft").onchange = previewRecovery;
 async function autosave(force = false) {
   const json = JSON.stringify(sessionData());
   if (json === lastAutosave && !force && !sessionStore.conflict) return;
@@ -2141,7 +2177,7 @@ $("takeOverAutosave").onclick = async () => {
 $("restoreRecovery").onclick = () => {
   const saved = sessionStore.recoveries().find(item => item.key === $("recoveryDraft").value)?.data;
   if (!saved) return;
-  sessionStore.preserve(JSON.stringify(sessionData()));
+  sessionStore.preserve(JSON.stringify(sessionData()), sessionStore.writer, "previous");
   pushUndo();
   blocks = sanitizeBlocks(saved.blocks); lyrics.value = typeof saved.lyrics === "string" ? saved.lyrics : "";
   manualDraft = sanitizeBlocks(saved.manualDraft); manualSelected = saved.manualSelected ?? -1;
@@ -2228,7 +2264,6 @@ function unloadMedia() {
 function restorePage(page) {
   lyrics.value = page.lyrics;
   manualDraft = page.draft;
-  manualSelected = -1;
   renderManualDraft();
   const file = keptFiles.get(page.media) || null;
   if (file !== mediaFile) {
@@ -2246,7 +2281,7 @@ const pageIsEmpty = () => !mediaFile && !vocalsFile && !lyrics.value.trim() && !
 $("clearAll").onclick = () => {
   if ($("exportVideo").disabled) return status("Wait until the export has finished, then clear the page.");
   if (pageIsEmpty()) return status("The page is already empty.");
-  if (!confirm("Clear everything? This removes the video or song, the lyrics, all lines and the style.\n\nUntil you close or reload the page, Undo brings it all back.")) return;
+  if (!confirm("Clear this project? This removes the video or song, the lyrics, all lines and the style. Saved browser recovery copies are kept.\n\nUntil you close or reload the page, Undo brings it all back.")) return;
   if (tap) finishTapAlong(false);
   pushUndo(pageSnapshot());
   projectRevision++;
@@ -2264,7 +2299,8 @@ $("clearAll").onclick = () => {
   showFileInField($("vocals"), null);
   savedMediaName = "";
   renderAll();
-  status("Everything was cleared. Press Undo to bring it all back.", 0);
+  $("addLineNotice").classList.add("hidden");
+  status("Current project cleared. Saved browser recovery copies are kept. Press Undo to bring the project back.", 0);
   window.scrollTo({ top: 0, behavior: "smooth" });
 };
 

@@ -1311,3 +1311,4 @@ body.tapping .float-undo {
 .font-choice span { overflow-wrap: anywhere; }
 .font-choice[aria-pressed=true] { border-color: #aebeff; background: #202d44; }
 .font-choice:focus-visible { outline: 2px solid #ffdc87; outline-offset: 2px; }
+.recovery-preview { max-height: 240px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; padding: 10px; background: #101721; border: 1px solid var(--line); border-radius: 8px; font: inherit; font-size: 12px; }

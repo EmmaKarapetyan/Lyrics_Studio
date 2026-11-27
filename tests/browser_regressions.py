@@ -22,9 +22,10 @@ EXPORTS = '''
 export const qa = {
   state: () => JSON.parse(JSON.stringify({blocks, style, manualDraft, manualSelected, savedMediaName, lyrics: lyrics.value, selected})),
   reset: (cues, options = {}) => {
+    projectRevision++;
     blocks = sanitizeBlocks(cues); selected = blocks.length ? 0 : -1;
     lyrics.value = options.lyrics ?? cues.map(b => b.text).join('\\n');
-    manualDraft = []; savedMediaName = options.mediaName ?? ''; undoStack.length = 0; redoStack.length = 0;
+    manualDraft = sanitizeBlocks(options.manualDraft || []); savedMediaName = options.mediaName ?? ''; undoStack.length = 0; redoStack.length = 0;
     applyStyle(options.style || DEFAULT_STYLE); selectionOverride = -1; renderManualDraft(); renderAll();
   },
   fmt, loadMedia, sanitizeBlocks, renderAll, renderPreview, setZoom, setActiveTab, moveLine,
@@ -210,13 +211,26 @@ def main():
           assert(result.unsupported.slice(3).every(Boolean),'unsupported scripts not flagged');
           assert(qa.fmt(59.999)==='01:00.00','minute rollover');
         ''')
-        test('LS-17 adding at EOF creates visible positive span', '''
+        test('104-LS09 EOF offers an explicit readable ending cue without changing existing lines', '''
+          qa.reset([{text:'Existing end',start:8,end:12,lane:0}]);const before=qa.state().blocks;
           const video=document.getElementById('video');video.currentTime=12;
           await qa.waitForMedia(video,'seeked',()=>!video.seeking);document.getElementById('addBlock').click();
-          const b=qa.state().blocks.at(-1);assert(b.start<12 && b.end>b.start && b.end<=12,'zero length cue at EOF');
+          assert(JSON.stringify(qa.state().blocks)===JSON.stringify(before),'EOF silently created a cue');
+          assert(!document.getElementById('addLineNotice').classList.contains('hidden')&&document.getElementById('addLineNotice').textContent.includes('No line was added'),'EOF explanation missing');
+          assert(document.getElementById('addEndingLine').textContent.includes('2.00 s'),'ending duration is unclear');
+          document.getElementById('addEndingLine').click();
+          const b=qa.state().blocks.at(-1);assert(b.start===10&&b.end===12&&b.lane===1,'ending cue not readable or collides');
+          assert(JSON.stringify(qa.state().blocks[0])===JSON.stringify(before[0]),'existing cue moved to make room');
+          qa.undo();assert(JSON.stringify(qa.state().blocks)===JSON.stringify(before),'ending cue is not undoable');
+          document.getElementById('addBlock').click();document.getElementById('cancelAddLine').click();assert(qa.state().blocks.length===1,'cancel added a cue');
+          document.getElementById('addBlock').click();document.getElementById('moveForNewLine').click();await qa.waitForMedia(video,'seeked',()=>!video.seeking);
+          assert(video.currentTime===10&&qa.state().blocks.length===1,'move earlier changed cues');
+          video.currentTime=11.95;await qa.waitForMedia(video,'seeked',()=>!video.seeking);document.getElementById('addBlock').click();
+          assert(qa.state().blocks.length===1&&document.getElementById('addLineNotice').textContent.includes('0.05 s'),'near-EOF silently added a short cue');
+          qa.reset([]);document.getElementById('addEndingLine').click();assert(!qa.state().blocks.length,'stale offer added a line after project changed');
         ''')
         test('LS-08 focused button retains native Space activation', '''
-          const button=document.getElementById('undo');button.focus();
+          const button=document.getElementById('addBlock');button.focus();
           const event=new KeyboardEvent('keydown',{bubbles:true,cancelable:true,code:'Space',key:' '});button.dispatchEvent(event);
           assert(!event.defaultPrevented && document.activeElement===button,'Space hijacked');
         ''')
@@ -314,8 +328,8 @@ def main():
           const italic=document.getElementById('styleItalic');italic.checked=true;italic.dispatchEvent(new Event('change',{bubbles:true}));await qa.waitForFonts();
           const {fontSpec}=await import('/caption-layout.js');
           assert(fontSpec(qa.state().blocks[0],qa.state().style,36).startsWith('italic 400'),'global font style not inherited');
-          assert(qa.state().blocks.every(b=>b.weight===undefined),'global weight did not update every cue');
-          assert(fontSpec(qa.state().blocks[1],qa.state().style,36).startsWith('400'),'global weight did not replace prior local weight');
+          assert(qa.state().blocks[0].weight===undefined&&qa.state().blocks[1].weight===600,'default weight replaced a custom weight');
+          assert(fontSpec(qa.state().blocks[1],qa.state().style,36).startsWith('600'),'custom font weight changed');
           qa.selectBlock(1,false);const localWeight=document.getElementById('cueWeight');localWeight.value='600';localWeight.dispatchEvent(new Event('change',{bubbles:true}));await qa.waitForFonts();
           assert(fontSpec(qa.state().blocks[1],qa.state().style,36).startsWith('600'),'cue override changed');
           const restored=qa.sanitizeBlocks(JSON.parse(JSON.stringify(qa.state().blocks)));
@@ -452,16 +466,23 @@ def main():
           slider.value=0;slider.dispatchEvent(new Event('input',{bubbles:true}));document.getElementById('previewMute').click();assert(!video.muted&&Math.abs(video.volume-.83)<.001,'restore from zero lost volume');
           document.getElementById('previewMute').click();slider.value=32;slider.dispatchEvent(new Event('input',{bubbles:true}));assert(!video.muted&&Math.abs(video.volume-.32)<.001,'dragging slider while muted did not restore sound');
         ''')
-        test('Global weight updates first two custom lines, other cues and saved data', '''
-          qa.reset([{text:'First English',start:0,end:4,weight:800,font:'serif',x:25,y:30,size:48,italic:true},{text:'Երկրորդ տող',start:0,end:4,weight:600,font:'sans',x:65,y:65},{text:'Third',start:4,end:8}],{style:{weight:800}});
+        test('104-LS07 default weight preserves overrides until explicit undoable Apply', '''
+          qa.reset([{text:'First English',start:0,end:4,weight:800,font:'serif',x:25,y:30,size:48,italic:true},{text:'Երկրորդ տող',start:0,end:4,weight:600,font:'sans',x:65,y:65},{text:'Third',start:4,end:8}],{style:{weight:800},manualDraft:[{text:'Draft',start:0,end:2,weight:600}]});
           const video=document.getElementById('video');video.currentTime=1;await qa.waitForMedia(video,'seeked',()=>!video.seeking);qa.setActiveTab('style');
           const before=qa.state();const input=document.getElementById('styleWeight');input.value='400';input.dispatchEvent(new Event('change',{bubbles:true}));await qa.waitForFonts();qa.renderPreview();
-          assert(qa.state().style.weight===400&&qa.state().blocks.every(b=>b.weight===undefined),'some cue weights still override global weight');
+          assert(qa.state().style.weight===400&&qa.state().blocks[0].weight===800&&qa.state().blocks[1].weight===600&&qa.state().manualDraft[0].weight===600,'default weight replaced overrides');
+          assert([...document.querySelectorAll('#overlay .subtitle-overlay')].map(n=>getComputedStyle(n).fontWeight).sort().join(',')==='600,800','custom rendered weights changed');
+          await qa.autosave(true);let saved=JSON.parse(localStorage.getItem(qa.STORAGE_KEY));assert(saved.style.weight===400&&saved.blocks[1].weight===600&&saved.manualDraft[0].weight===600,'saved defaults lost overrides');
+          qa.undo();assert(qa.state().style.weight===800&&qa.state().blocks[1].weight===600,'default weight Undo lost custom weights');qa.redo();
+          video.currentTime=5;await qa.waitForMedia(video,'seeked',()=>!video.seeking);qa.renderPreview();assert(getComputedStyle(document.querySelector('#overlay .subtitle-overlay')).fontWeight==='400','inheriting cue missed default weight');
+          video.currentTime=1;await qa.waitForMedia(video,'seeked',()=>!video.seeking);
+          document.getElementById('applyWeightAll').click();await qa.waitForFonts();qa.renderPreview();
+          assert(qa.state().blocks.every(b=>b.weight===undefined)&&qa.state().manualDraft[0].weight===undefined,'explicit Apply missed an override');
           assert([...document.querySelectorAll('#overlay .subtitle-overlay')].every(n=>getComputedStyle(n).fontWeight==='400'),'first two rendered weights unchanged');
           const {fontSpec}=await import('/caption-layout.js');assert(qa.state().blocks.every(b=>/^(italic )?400 /.test(fontSpec(b,qa.state().style,36))),'export font weight differs');
           assert(qa.state().blocks[0].font==='serif'&&qa.state().blocks[0].x===25&&qa.state().blocks[0].size===48&&qa.state().blocks[0].italic===true,'global weight changed unrelated styles');
-          await qa.autosave(true);const saved=JSON.parse(localStorage.getItem(qa.STORAGE_KEY));assert(saved.style.weight===400&&saved.blocks.every(b=>b.weight===undefined),'saved weight inconsistent');
-          qa.undo();assert(qa.state().style.weight===800&&qa.state().blocks[0].weight===800&&qa.state().blocks[1].weight===600,'global weight undo did not restore overrides');qa.redo();
+          await qa.autosave(true);saved=JSON.parse(localStorage.getItem(qa.STORAGE_KEY));assert(saved.style.weight===400&&saved.blocks.every(b=>b.weight===undefined),'saved weight inconsistent');
+          qa.undo();assert(qa.state().style.weight===400&&qa.state().blocks[0].weight===800&&qa.state().blocks[1].weight===600&&qa.state().manualDraft[0].weight===600,'Apply Undo did not restore overrides');qa.redo();
           video.currentTime=5;await qa.waitForMedia(video,'seeked',()=>!video.seeking);qa.renderPreview();assert(getComputedStyle(document.querySelector('#overlay .subtitle-overlay')).fontWeight==='400','later line missed weight update');
           qa.selectBlock(0,true);const local=document.getElementById('cueWeight');local.value='600';local.dispatchEvent(new Event('change',{bubbles:true}));await qa.waitForFonts();
           document.getElementById('applyWeightAll').click();await qa.waitForFonts();assert(qa.state().blocks.every(b=>b.weight===undefined)&&qa.state().style.weight===400,'reapply current global weight failed');
@@ -720,6 +741,35 @@ def main():
         ''')
         request('DELETE',f'/session/{session}/window')
         request('POST',f'/session/{session}/window',{'handle':first_window})
+        test('104-LS08 recovery labels distinguish same-time drafts and preview safely before opening', '''
+          qa.pauseAutosaveTimer();const before=qa.state();
+          const stamp='2026-11-28T01:54:20.000Z';
+          const copies=[{id:'qa-label-a',kind:'conflict',text:'TAB A CAPTION <img src=x>'},{id:'qa-label-b',kind:'previous',text:'TAB B CAPTION'},{id:'qa-label-legacy',text:'LEGACY CAPTION'}];
+          for(const copy of copies){const value={savedAt:stamp,data:{mediaName:'qa-12-second.wav',lyrics:copy.text,blocks:[{text:copy.text,start:0,end:4},{text:'Second',start:4,end:8}],manualDraft:[{text:'Draft '+copy.text,start:8,end:12}]}};if(copy.kind)value.kind=copy.kind;localStorage.setItem(qa.STORAGE_KEY+'.recovery.'+copy.id,JSON.stringify(value));}
+          await qa.autosave(true);const picker=document.getElementById('recoveryDraft');
+          const options=copies.map(copy=>[...picker.options].find(option=>option.value.endsWith(copy.id)));
+          assert(options.every(Boolean)&&new Set(options.map(option=>option.textContent)).size===3,'same-time recovery labels are ambiguous');
+          assert(options[0].textContent.includes('Conflict copy')&&options[0].textContent.includes('TAB A CAPTION')&&options[1].textContent.includes('Previous version')&&options[2].textContent.includes('Saved copy'),'source markers or snippets missing');
+          document.getElementById('browserRecovery').open=true;
+          picker.value=options[0].value;picker.dispatchEvent(new Event('change',{bubbles:true}));
+          const preview=document.getElementById('recoveryPreview');assert(preview.textContent.includes('TAB A CAPTION <img src=x>')&&preview.textContent.includes('00:00.00')&&preview.textContent.includes('qa-label-a')&&!preview.querySelector('img'),'draft preview missing, unsafe or unidentifiable');
+          assert(JSON.stringify(qa.state())===JSON.stringify(before),'preview altered current project');
+          picker.value=options[1].value;picker.dispatchEvent(new Event('change',{bubbles:true}));assert(preview.textContent.includes('TAB B CAPTION')&&preview.textContent.includes('Draft TAB B CAPTION'),'preview does not follow selection');
+          await qa.autosave(true);assert(picker.value===options[1].value,'autosave reset the chosen recovery');
+          document.getElementById('restoreRecovery').click();assert(qa.state().blocks[0].text==='TAB B CAPTION','opened the wrong recovery');
+          qa.undo();assert(JSON.stringify(qa.state())===JSON.stringify(before),'opening recovery is not undoable');
+          assert(qa.sessionStore.recoveries().some(item=>item.kind==='previous'&&item.data.lyrics===before.lyrics),'opening recovery did not preserve prior project marker');
+        ''')
+        test('104 clear current project explains and retains recovery copies', '''
+          qa.reset([{text:'Keep timed line',start:0,end:2}],{lyrics:'Keep lyrics',manualDraft:[{text:'Keep draft',start:2,end:4}]});
+          document.querySelector('[data-manual-row="0"]').click();
+          const before=qa.state(),count=qa.sessionStore.recoveries().length;let message='';const original=window.confirm;window.confirm=text=>{message=text;return true;};
+          try{document.getElementById('clearAll').click();}finally{window.confirm=original;}
+          assert(message.includes('recovery copies are kept')&&document.getElementById('clearProjectHint').textContent.includes('recovery copies are kept'),'clear scope is unclear');
+          assert(!qa.state().blocks.length&&!qa.state().lyrics&&qa.sessionStore.recoveries().length>=count,'clear removed recovery copies');
+          assert(document.getElementById('status').textContent.includes('recovery copies are kept'),'clear status implies all data erased');
+          qa.undo();assert(JSON.stringify(qa.state())===JSON.stringify(before),'clear Undo did not restore project');
+        ''')
         errors=request('POST', f'/session/{session}/log', {'type':'browser'})
         runtime=[entry for entry in errors if entry['level']=='SEVERE' and ('Uncaught' in entry['message'] or 'SyntaxError' in entry['message'])]
         assert not runtime, runtime
