@@ -1,3 +1,4 @@
+import { SessionStore, sessionKey } from "./session-store.js";
 import { encodeFrames } from "./frame-encoder.js";
 // Lyrics Studio: a browser-only editor for timed lyrics.
 //
@@ -8,10 +9,11 @@ import { encodeFrames } from "./frame-encoder.js";
 // - video export: frames and captions share explicit timestamps through WebCodecs;
 //   FFmpeg compiled to WebAssembly adds the original audio and writes the MP4
 
-import { captionLayouts, assignLanes, overlaps, positionOf, fontOf, FONT_FAMILIES } from "./caption-layout.js";
+import { captionLayouts, assignLanes, overlaps, laneConflicts, resolveLanes, positionOf, fontOf, fontSpec, FONT_FAMILIES, FONT_NAMES } from "./caption-layout.js";
 import { tokenizeLines, ctcAlign, lineConfidence } from "./align.js";
 
-const STORAGE_KEY = `lyricsStudio.session.v1${location.pathname.includes("/preview/") ? ".qa-preview" : ""}`;
+const STORAGE_KEY = sessionKey(location.pathname);
+const sessionStore = new SessionStore(STORAGE_KEY, location.pathname.includes("/preview/") ? "lyricsStudio.session.v1.qa-preview" : null);
 const STEPS_HIDDEN_KEY = "lyricsStudio.stepsHidden";
 // Size of the exported video when the source is an audio file (lyrics on a black background)
 const AUDIO_EXPORT_WIDTH = 1920, AUDIO_EXPORT_HEIGHT = 1080;
@@ -33,7 +35,7 @@ let mediaFile = null, mediaUrl = null;
 let projectRevision = 0, aiBusy = false, exportController = null, linePlaybackEnd = null;
 let savedMediaName = ""; // file name from a restored session or project, shown as a reminder
 let manualDraft = [], manualSelected = -1;
-const style = { x: 50, y: 86, font: "sans", size: 36, color: "#ffffff", outline: "#000000", outlineWidth: 0, box: false, boxColor: "#000000", boxOpacity: 0.35 };
+const style = { x: 50, y: 86, font: "sans", weight: 800, italic: false, size: 36, color: "#ffffff", outline: "#000000", outlineWidth: 0, box: false, boxColor: "#000000", boxOpacity: 0.35 };
 const DEFAULT_STYLE = Object.freeze({ ...style });
 
 const $ = id => document.getElementById(id);
@@ -76,7 +78,7 @@ function duration() {
 
 function clampBlock(b) {
   b.start = Math.max(0, Number.isFinite(b.start) ? b.start : 0);
-  b.end = Math.max(b.start + .05, Number.isFinite(b.end) ? b.end : b.start + 1.5);
+  b.end = Number.isFinite(b.end) && b.end > b.start ? b.end : b.start + .05;
   for (const key of ["x", "y"]) {
     if (Number.isFinite(b[key])) b[key] = Math.min(95, Math.max(5, b[key]));
     else delete b[key];
@@ -88,7 +90,7 @@ function normalizeBlocks() { blocks.forEach(clampBlock); assignLanes(blocks); }
 
 function sanitizeBlocks(list) {
   if (!Array.isArray(list)) return [];
-  return assignLanes(list.filter(b => b && typeof b === "object").map(source => {
+  return resolveLanes(assignLanes(list.filter(b => b && typeof b === "object").map(source => {
     const b = { text: String(source.text ?? ""), start: Number(source.start), end: Number(source.end) };
     for (const key of ["x", "y", "size", "width"]) {
       if (typeof source[key] === "number" && Number.isFinite(source[key])) b[key] = source[key];
@@ -97,11 +99,13 @@ function sanitizeBlocks(list) {
     if (b.size !== undefined) b.size = Math.min(160, Math.max(12, b.size));
     if (b.width !== undefined) b.width = Math.min(100, Math.max(20, b.width));
     if (source.font in FONT_FAMILIES) b.font = source.font;
+    if ([400, 600, 800].includes(source.weight)) b.weight = source.weight;
+    if (typeof source.italic === "boolean") b.italic = source.italic;
     if (typeof source.id === "string") b.id = source.id;
     if (Number.isInteger(source.lane) && source.lane >= 0) b.lane = Math.min(source.lane, 1000);
     if (source.unsure === true) b.unsure = true;
     return b;
-  }));
+  })));
 }
 
 function mismatchWarning() {
@@ -248,6 +252,7 @@ function loadMedia(file) {
   status(`Loading ${file.name}...`);
   video.onloadedmetadata = () => {
     $("videoWrap").style.aspectRatio = video.videoWidth ? "auto" : "16 / 9";
+    updateManualControls();
     renderAll();
     status((blocks.length
       ? `${file.name} is ready. Your ${blocks.length} lines are on the timeline.`
@@ -330,7 +335,8 @@ function createEvenlyTimedBlocks(lineTexts) {
 
 // Keeps the draft in order: every line starts after the previous one ends and lasts a little.
 function correctManualTiming(fromIndex = 0) {
-  const total = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : duration();
+  const total = verifiedMediaDuration();
+  if (total === null) return false;
   for (let i = Math.max(0, fromIndex); i < manualDraft.length; i++) {
     const block = manualDraft[i];
     const previous = manualDraft[i - 1];
@@ -340,6 +346,16 @@ function correctManualTiming(fromIndex = 0) {
     block.end = Math.min(total, block.end);
     if (block.end <= block.start) block.end = Math.min(total, block.start + 0.05);
   }
+  return true;
+}
+
+function verifiedMediaDuration() {
+  return mediaFile && !video.error && video.readyState >= 1 && Number.isFinite(video.duration) && video.duration > 0 ? video.duration : null;
+}
+
+function updateManualControls() {
+  if ($("refreshManualTiming")) $("refreshManualTiming").disabled = verifiedMediaDuration() === null || manualSelected < 0 || manualSelected >= manualDraft.length - 1;
+  if ($("manualNext")) $("manualNext").disabled = verifiedMediaDuration() === null;
 }
 
 function renderManualDraft() {
@@ -352,7 +368,7 @@ function renderManualDraft() {
   const selectRow = row => {
     manualSelected = Number(row.dataset.manualRow);
     editor.querySelectorAll("[data-manual-row]").forEach(item => item.classList.toggle("selected", item === row));
-    $("refreshManualTiming").disabled = manualSelected < 0 || manualSelected >= manualDraft.length - 1;
+    updateManualControls();
   };
   editor.querySelectorAll("[data-manual-row]").forEach(row => {
     row.onclick = () => selectRow(row);
@@ -376,11 +392,14 @@ function renderManualDraft() {
   // Keeps the lines up to the selected one and splits the remaining time evenly among the rest.
   $("refreshManualTiming").onclick = () => {
     if (manualSelected < 0 || manualSelected >= manualDraft.length - 1) return;
+    const total = verifiedMediaDuration();
+    if (total === null) return status("Attach the source media before re-splitting. Your draft times were kept.");
+    if (manualDraft[manualSelected].end >= total) return status("There is no time after this line to re-split. Your draft was kept.");
     pushUndo();
     correctManualTiming(0);
     const start = manualDraft[manualSelected].end;
     const remaining = manualDraft.length - manualSelected - 1;
-    const slice = Math.max(0, video.duration - start) / remaining;
+    const slice = Math.max(0, total - start) / remaining;
     for (let i = manualSelected + 1; i < manualDraft.length; i++) {
       manualDraft[i].start = start + (i - manualSelected - 1) * slice;
       manualDraft[i].end = i === manualDraft.length - 1 ? video.duration : start + (i - manualSelected) * slice;
@@ -390,6 +409,7 @@ function renderManualDraft() {
     status(`Re-split the lines after line ${manualSelected + 1}. Earlier lines were kept.`, 100);
   };
   $("manualNext").onclick = () => {
+    if (verifiedMediaDuration() === null) return status("Attach the source media before committing this draft. Your draft times were kept.");
     correctManualTiming();
     const valid = manualDraft.every(b => b.text.trim() && b.end > b.start);
     if (!valid) return status("Each line needs text and an end time after its start time.");
@@ -403,6 +423,7 @@ function renderManualDraft() {
     revealPreview();
     status(`Put ${blocks.length} lines on the timeline. Play the video and drag any line that is off.`, 100);
   };
+  updateManualControls();
 }
 
 $("manualTiming").onclick = () => {
@@ -457,7 +478,7 @@ function startTapAlong() {
   if (position > 0 && !confirm(`Start tapping from line ${position + 1}, "${shorten(blocks[order[position]].text)}"?\n\nOK: start from this line. The lines before it keep their times.\nCancel: start from the first line.`)) {
     position = 0;
   }
-  tap = { order, position, holding: false, pending: new Set(order.slice(position)) };
+  tap = { order, position, holding: false, pending: new Set(order.slice(position)), touched: new Set() };
   video.playbackRate = Number($("tapSpeed").value) || 1;
   video.currentTime = position === 0 ? 0 : Math.max(0, blocks[order[position]].start - 3);
   document.activeElement?.blur?.();
@@ -488,6 +509,7 @@ function tapDown() {
   const index = tap.order[tap.position];
   tap.holding = true;
   tap.pending.delete(index);
+  tap.touched.add(blocks[index].id);
   delete blocks[index].unsure;
   blocks[index].start = tapTime();
   blocks[index].end = video.currentTime + 0.05; // grows while the button is held (see playbackLoop)
@@ -509,7 +531,7 @@ function finishTapAlong(completed) {
   if (!tap) return;
   if (tap.holding) tapUp();
   if (!tap) return; // tapUp finished the last line
-  const { position: timed } = tap;
+  const { position: timed, touched } = tap;
   tap = null;
   // Untapped cues retain their exact times, including any resulting overlaps.
 
@@ -518,6 +540,7 @@ function finishTapAlong(completed) {
   document.body.classList.remove("tapping");
   $("tapBar").classList.add("hidden");
   normalizeBlocks();
+  blocks = resolveLanes(blocks, touched);
   renderAll();
   status(completed
     ? `All ${blocks.length} lines are timed. Play the video to check them, and drag any line that is a little off.`
@@ -561,6 +584,7 @@ function renderPreview() {
   shownKey = key;
   overlay.replaceChildren();
   const layouts = captionLayouts(measureContext, active, style, bounds.width, bounds.height);
+  $("layoutNotice").classList.toggle("hidden", !layouts.some(layout => layout.dense));
   for (const layout of layouts) {
     const node = document.createElement("div"), b = layout.cue;
     node.className = "subtitle-overlay" + (blocks[selected] === b ? " selected" : "");
@@ -568,7 +592,7 @@ function renderPreview() {
     node.textContent = layout.lines.join("\n");
     Object.assign(node.style, {
       left: `${bounds.left - wrap.left + layout.x}px`, top: `${bounds.top - wrap.top + layout.y}px`,
-      font: `800 ${layout.size}px/1.2 ${layout.family}`, width: `${layout.boxWidth}px`, maxWidth: "none",
+      font: `${fontSpec(b, style, layout.size)}` , lineHeight: "1.2", width: `${layout.boxWidth}px`, maxWidth: "none",
       padding: `${layout.padY}px ${layout.padX}px`, color: style.color,
       whiteSpace: "pre", textShadow: "none", borderRadius: "0",
       webkitTextStroke: `${style.outlineWidth * 2}px ${style.outline}`, paintOrder: "stroke fill",
@@ -808,26 +832,72 @@ $("generate").onclick = async () => {
 // Editing panels
 // ---------------------------------------------------------------------------
 
+let pendingTimingEdit = null;
+function clearTimingNotice() { pendingTimingEdit = null; $("timingNotice").replaceChildren(); $("timingNotice").classList.add("hidden"); }
+function offerFreeLanes(apply) {
+  const revision = projectRevision;
+  pendingTimingEdit = apply;
+  const notice = $("timingNotice");
+  notice.classList.remove("hidden");
+  notice.innerHTML = 'This timing would overlap a block in the same lane. The edit is pending; current timings are kept.<br><button type="button" class="primary" id="acceptFreeLane">Apply using free lanes</button><button type="button" class="ghost" id="cancelTimingEdit">Keep current timings</button>';
+  $("acceptFreeLane").onclick = () => {
+    const action = pendingTimingEdit;
+    clearTimingNotice();
+    if (revision !== projectRevision) return status("The project changed. Enter the timing again before choosing a lane.");
+    action?.();
+  };
+  $("cancelTimingEdit").onclick = () => { clearTimingNotice(); renderInspector(); renderEditBlocks(); };
+}
+
+function editCueTiming(cue, changes, input = null, refreshInspector = false) {
+  if (input && (!input.value.trim() || !Number.isFinite(Number(input.value)))) return;
+  const candidate = { ...cue, ...changes };
+  clampBlock(candidate);
+  const proposed = blocks.map(b => b.id === cue.id ? candidate : b);
+  const apply = (target, withUndo = false) => {
+    if (withUndo) pushUndo();
+    Object.assign(cue, target); delete cue.unsure;
+    clearTimingNotice();
+    renderTimeline(); renderBlocks(); renderPreview();
+    if (withUndo || refreshInspector) { renderInspector(); renderEditBlocks(); }
+  };
+  if (laneConflicts(proposed)) {
+    offerFreeLanes(() => {
+      const current = blocks.find(b => b.id === candidate.id);
+      if (!current) return;
+      const resolved = resolveLanes(blocks.map(b => b.id === candidate.id ? candidate : b), new Set([candidate.id]));
+      apply(resolved.find(b => b.id === candidate.id), true);
+      status("Timing applied in a free lane. Other cues were kept.");
+    });
+    return;
+  }
+  apply(candidate);
+}
+
 function renderInspector() {
   const box = $("inspector"), b = blocks[selected];
   if (!b) { box.innerHTML = '<div class="hint">Select a line on the timeline or in the list to edit it.</div>'; return; }
   const unsureNote = b.unsure
     ? '<div class="unsure-note">The AI was not sure about this line. Play it, and fix the times if they are off.<br><button type="button" class="ghost" id="markRight">The times are right</button></div>'
     : "";
-  box.innerHTML = `${unsureNote}<div class="field"><label for="editText">Text</label><textarea id="editText" class="lyrics" style="height:70px">${escapeHtml(b.text)}</textarea></div><div class="editor-row"><label>Text size<input id="editSize" type="number" min="12" max="160" value="${b.size ?? style.size}"></label><label>Line width (%)<input id="editWidth" type="number" min="20" max="100" value="${b.width ?? 80}"></label></div><div class="editor-row" style="margin-top:8px"><label>Start (s)<input id="editStart" type="number" step=".01" value="${b.start.toFixed(2)}"></label><label>End (s)<input id="editEnd" type="number" step=".01" value="${b.end.toFixed(2)}"></label></div><div class="row" style="margin-top:8px"><button type="button" class="ghost" id="setStart">Start here</button><button type="button" class="ghost" id="setEnd">End here</button></div><div class="hint" style="margin-top:5px">"Here" means the current video position.</div><div class="field" style="margin-top:14px"><label>Position <span class="hint">X ${Math.round(positionOf(b, style).x)}% · Y ${Math.round(positionOf(b, style).y)}%</span></label><input id="posX" class="range" type="range" min="5" max="95" value="${positionOf(b, style).x}" aria-label="Horizontal position"><input id="posY" class="range" type="range" min="5" max="95" value="${positionOf(b, style).y}" aria-label="Vertical position"></div><label>Font<select id="cueFont"><option value="">Use global</option><option value="sans">Noto Sans</option><option value="serif">Noto Serif</option></select></label><button type="button" class="ghost" id="useGlobal">Use global position and font</button><button type="button" class="danger" id="deleteSelected" style="width:100%">Delete line</button>`;
+  box.innerHTML = `${unsureNote}<div class="field"><label for="editText">Text</label><textarea id="editText" class="lyrics" style="height:70px">${escapeHtml(b.text)}</textarea></div><div class="editor-row"><label>Text size<input id="editSize" type="number" min="12" max="160" value="${b.size ?? style.size}"></label><label>Line width (%)<input id="editWidth" type="number" min="20" max="100" value="${b.width ?? 80}"></label></div><div class="editor-row" style="margin-top:8px"><label>Start (s)<input id="editStart" type="number" step=".01" value="${b.start.toFixed(2)}"></label><label>End (s)<input id="editEnd" type="number" step=".01" value="${b.end.toFixed(2)}"></label></div><div class="row" style="margin-top:8px"><button type="button" class="ghost" id="setStart">Start here</button><button type="button" class="ghost" id="setEnd">End here</button></div><div class="hint" style="margin-top:5px">"Here" means the current video position.</div><div class="field" style="margin-top:14px"><label>Position <span class="hint">X ${Math.round(positionOf(b, style).x)}% · Y ${Math.round(positionOf(b, style).y)}%</span></label><input id="posX" class="range" type="range" min="5" max="95" value="${positionOf(b, style).x}" aria-label="Horizontal position"><input id="posY" class="range" type="range" min="5" max="95" value="${positionOf(b, style).y}" aria-label="Vertical position"></div><label>Font<select id="cueFont"><option value="">Use global</option>${fontOptions()}</select></label><div class="editor-row"><label>Weight<select id="cueWeight"><option value="">Use global</option><option value="400">Regular</option><option value="600">Semibold</option><option value="800">Extra bold</option></select></label><label>Slant<select id="cueItalic"><option value="">Use global</option><option value="false">Upright</option><option value="true">Italic</option></select></label></div><button type="button" class="ghost" id="useGlobal">Use global position and font style</button><button type="button" class="danger" id="deleteSelected" style="width:100%">Delete line</button>`;
   $("editText").oninput = e => { b.text = e.target.value; renderPreview(); renderBlocks(); renderTimeline(); };
   $("editSize").oninput = e => { b.size = Math.max(12, Math.min(160, Number(e.target.value) || style.size)); renderPreview(); };
   $("editWidth").oninput = e => { b.width = Math.max(20, Math.min(100, Number(e.target.value) || 80)); renderPreview(); };
-  $("editStart").oninput = e => { b.start = +e.target.value; delete b.unsure; clampBlock(b); renderTimeline(); };
-  $("editEnd").oninput = e => { b.end = +e.target.value; delete b.unsure; clampBlock(b); renderTimeline(); };
-  $("setStart").onclick = () => { pushUndo(); b.start = video.currentTime; delete b.unsure; clampBlock(b); renderInspector(); renderTimeline(); };
-  $("setEnd").onclick = () => { pushUndo(); b.end = video.currentTime; delete b.unsure; clampBlock(b); renderInspector(); renderTimeline(); };
+  $("editStart").oninput = e => editCueTiming(b, { start: +e.target.value }, e.target);
+  $("editEnd").oninput = e => editCueTiming(b, { end: +e.target.value }, e.target);
+  $("setStart").onclick = () => { pushUndo(); editCueTiming(b, { start: video.currentTime }, null, true); };
+  $("setEnd").onclick = () => { pushUndo(); editCueTiming(b, { end: video.currentTime }, null, true); };
   if (b.unsure) $("markRight").onclick = () => { pushUndo(); delete b.unsure; renderAll(); };
   $("posX").oninput = e => { b.x = +e.target.value; renderPreview(); };
   $("posY").oninput = e => { b.y = +e.target.value; renderPreview(); };
+  $("cueWeight").value = b.weight ?? "";
+  $("cueItalic").value = b.italic === undefined ? "" : String(b.italic);
+  $("cueWeight").onchange = e => { pushUndo(); if (e.target.value) b.weight = Number(e.target.value); else delete b.weight; refreshFonts(); };
+  $("cueItalic").onchange = e => { pushUndo(); if (e.target.value) b.italic = e.target.value === "true"; else delete b.italic; refreshFonts(); };
   $("cueFont").value = b.font ?? "";
   $("cueFont").onchange = e => { pushUndo(); if (e.target.value) b.font = e.target.value; else delete b.font; refreshFonts(); };
-  $("useGlobal").onclick = () => { pushUndo(); delete b.x; delete b.y; delete b.font; renderAll(); refreshFonts(); };
+  $("useGlobal").onclick = () => { pushUndo(); delete b.x; delete b.y; delete b.font; delete b.weight; delete b.italic; renderAll(); refreshFonts(); };
   $("deleteSelected").onclick = () => deleteBlock(selected);
 }
 
@@ -935,8 +1005,8 @@ function renderEditBlocks() {
     });
     row.querySelector(".move-grip").onpointerdown = e => startReorder(e, displayIndex);
     textInput.oninput = e => { b.text = e.target.value; renderPreview(); renderBlocks(); renderTimeline(); };
-    startInput.oninput = e => { b.start = Number(e.target.value); delete b.unsure; clampBlock(b); renderPreview(); renderBlocks(); renderTimeline(); };
-    endInput.oninput = e => { b.end = Number(e.target.value); delete b.unsure; clampBlock(b); renderPreview(); renderBlocks(); renderTimeline(); };
+    startInput.oninput = e => editCueTiming(b, { start: Number(e.target.value) }, e.target);
+    endInput.oninput = e => editCueTiming(b, { end: Number(e.target.value) }, e.target);
     startInput.onchange = () => renderEditBlocks();
     endInput.onchange = () => renderEditBlocks();
     box.appendChild(row);
@@ -949,21 +1019,24 @@ function renderEditBlocks() {
 function moveLine(from, to, focusButton = null) {
   const order = sortedBlockIndices();
   if (from === to || to < 0 || to >= order.length) return;
-  pushUndo();
   const places = order.map(i => [blocks[i].start, blocks[i].end]);
   const oldTexts = order.map(i => blocks[i].text);
-  const lines = order.map(i => blocks[i]);
+  const lines = order.map(i => ({ ...blocks[i] }));
   const [moving] = lines.splice(from, 1);
   lines.splice(to, 0, moving);
   lines.forEach((b, k) => { [b.start, b.end] = places[k]; });
-  blocks = lines;
-  const lyricsUpdated = reorderLyricsBox(oldTexts, lines.map(b => b.text));
-  selectBlock(to, true);
-  const row = $("editBlockList").querySelectorAll(".edit-block-row")[to];
-  row?.scrollIntoView({ block: "nearest" });
-  // After a click on an arrow, keep the focus on the same arrow, so it can be pressed again.
-  if (focusButton) row?.querySelector(`.move-btn[data-move="${focusButton}"]:not(:disabled)`)?.focus();
-  status(`Moved "${shorten(moving.text)}" to place ${to + 1}. The times stayed in their places.${lyricsUpdated ? " The Lyrics box has the new order too." : ""}`);
+  const changed = new Set(lines.filter(b => { const old = blocks.find(c => c.id === b.id); return b.start !== old.start || b.end !== old.end; }).map(b => b.id));
+  const commit = candidate => {
+    pushUndo(); clearTimingNotice(); blocks = candidate;
+    const lyricsUpdated = reorderLyricsBox(oldTexts, candidate.map(b => b.text));
+    selectBlock(to, true);
+    const row = $("editBlockList").querySelectorAll(".edit-block-row")[to];
+    row?.scrollIntoView({ block: "nearest" });
+    if (focusButton) row?.querySelector(`.move-btn[data-move="${focusButton}"]:not(:disabled)`)?.focus();
+    status(`Moved "${shorten(moving.text)}" to place ${to + 1}. Only changed cues may use free lanes.${lyricsUpdated ? " The Lyrics box has the new order too." : ""}`);
+  };
+  if (laneConflicts(lines)) offerFreeLanes(() => commit(resolveLanes(lines, changed)));
+  else commit(lines);
 }
 
 // If the Lyrics box held exactly these lines, it gets the new order too, so it stays the same as the
@@ -1356,7 +1429,7 @@ $("nextBlock").onclick = () => stepBlock(1);
 $("addBlock").onclick = () => {
   pushUndo();
   const end = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : duration();
-  const t = Math.min(video.currentTime || 0, Math.max(0, end - Math.min(2, end)));
+  const t = Math.min(video.currentTime || 0, Math.max(0, end - Math.min(.05, end)));
   const block = { id: crypto.randomUUID(), text: "New lyric line", start: t, end: Math.min(end, t + 2) };
   clampBlock(block);
   blocks.push(block);
@@ -1430,7 +1503,9 @@ $("cancelExport").onclick = () => {
 // Global style: one look for every line. Each change shows at once in the preview, is saved with the
 // project, and can be undone. The text size is for every line: changing it also replaces a size that
 // was given to a single line in Selected line.
-const STYLE_LIMITS = { x: [5, 95], y: [5, 95], size: [12, 120], outlineWidth: [0, 12], boxOpacity: [0, 1] };
+function fontOptions() { return Object.entries(FONT_NAMES).map(([id, name]) => `<option value="${id}">${name}</option>`).join(""); }
+$("styleFont").innerHTML = fontOptions();
+const STYLE_LIMITS = { weight: [400, 800], x: [5, 95], y: [5, 95], size: [12, 120], outlineWidth: [0, 12], boxOpacity: [0, 1] };
 
 // Every field change is one Undo step: the state before the first change of a field is saved, and
 // the step ends when the field is left or its change is complete (for example a color is chosen).
@@ -1448,7 +1523,7 @@ function setStyle(changes, target) {
   Object.assign(style, changes);
   if ("size" in changes) blocks.forEach(b => delete b.size);
   updateStyleControls();
-  if ("font" in changes) refreshFonts();
+  if ("font" in changes || "weight" in changes || "italic" in changes) refreshFonts();
   renderPreview();
   renderInspector();
 }
@@ -1478,6 +1553,8 @@ $("styleColor").oninput = e => setStyle({ color: e.target.value }, e.target);
 $("styleX").oninput = e => setStyle({ x: Number(e.target.value) }, e.target);
 $("styleY").oninput = e => setStyle({ y: Number(e.target.value) }, e.target);
 $("styleFont").onchange = e => setStyle({ font: e.target.value }, e.target);
+$("styleWeight").onchange = e => setStyle({ weight: Number(e.target.value) }, e.target);
+$("styleItalic").onchange = e => setStyle({ italic: e.target.checked }, e.target);
 $("styleOutline").oninput = e => setStyle({ outline: e.target.value }, e.target);
 $("styleBox").onchange = e => setStyle({ box: e.target.checked }, e.target);
 $("styleBoxColor").oninput = e => setStyle({ boxColor: e.target.value }, e.target);
@@ -1504,6 +1581,8 @@ function syncStyleInputs() {
   $("styleX").value = style.x;
   $("styleY").value = style.y;
   $("styleFont").value = style.font;
+  $("styleWeight").value = style.weight;
+  $("styleItalic").checked = style.italic;
   $("styleSize").value = style.size;
   $("styleColor").value = style.color;
   $("styleOutline").value = style.outline;
@@ -1593,7 +1672,7 @@ async function loadFFmpeg() {
 function drawCaptions(ctx, cues, vw, vh, previewHeight) {
   const scale = vh / previewHeight;
   for (const l of captionLayouts(ctx, cues, style, vw, vh, scale)) {
-    ctx.font = `800 ${l.size}px ${l.family}`;
+    ctx.font = fontSpec(l.cue, style, l.size);
     ctx.textAlign = "center"; ctx.textBaseline = "middle";
     if (style.box) {
       ctx.fillStyle = `rgba(${hexToRgb(style.boxColor)},${style.boxOpacity})`;
@@ -1636,8 +1715,8 @@ async function refreshFonts() {
   catch (err) { status(`Font loading failed: ${err.message}. Export will wait for the font.`); }
 }
 async function waitForFonts() {
-  const families = new Set([fontOf({}, style), ...blocks.map(b => fontOf(b, style))]);
-  await Promise.all([...families].flatMap(family => [document.fonts.load(`800 36px ${family}`, "Hello"), document.fonts.load(`800 36px ${family}`, "Հայերեն")]));
+  const specs = new Set([fontSpec({}, style, 36), ...blocks.map(b => fontSpec(b, style, 36))]);
+  await Promise.all([...specs].flatMap(spec => [document.fonts.load(spec, "Hello"), document.fonts.load(spec, "Հայերեն")]));
   await document.fonts.ready;
 }
 
@@ -1658,9 +1737,18 @@ async function recordCanvasVideo(canvas, ctx, vw, vh, signal) {
             await waitForMedia(video, "seeked", () => !video.seeking, signal);
           }
           await waitForMedia(video, "loadeddata", () => video.readyState >= 2, signal);
-          ctx.drawImage(video, 0, 0, vw, vh);
-        } else { ctx.fillStyle = "#000"; ctx.fillRect(0, 0, vw, vh); }
-        drawCaptions(ctx, blocks.filter(b => time >= b.start && time < b.end), vw, vh, previewHeight);
+          ctx.fillStyle = "#000"; ctx.fillRect(0, 0, vw, vh);
+          const fit = Math.min(vw / video.videoWidth, vh / video.videoHeight);
+          const w = video.videoWidth * fit, h = video.videoHeight * fit;
+          const x = (vw - w) / 2, y = (vh - h) / 2;
+          ctx.drawImage(video, x, y, w, h);
+          ctx.save(); ctx.translate(x, y);
+          drawCaptions(ctx, blocks.filter(b => time >= b.start && time < b.end), w, h, previewHeight);
+          ctx.restore();
+        } else {
+          ctx.fillStyle = "#000"; ctx.fillRect(0, 0, vw, vh);
+          drawCaptions(ctx, blocks.filter(b => time >= b.start && time < b.end), vw, vh, previewHeight);
+        }
         return canvas;
       },
       progress: value => status(`Rendering video... ${Math.round(value * 100)}%. You can cancel the export.`, value * 70)
@@ -1687,7 +1775,8 @@ $("exportVideo").onclick = async event => {
     await withAbort(waitForFonts(), signal);
     signal.throwIfAborted();
     // A song without video becomes a 1920×1080 video with the lyrics on black.
-    const vw = video.videoWidth || AUDIO_EXPORT_WIDTH, vh = video.videoHeight || AUDIO_EXPORT_HEIGHT;
+    const vw = Math.ceil((video.videoWidth || AUDIO_EXPORT_WIDTH) / 2) * 2;
+    const vh = Math.ceil((video.videoHeight || AUDIO_EXPORT_HEIGHT) / 2) * 2;
     status(`Preparing a ${vw}×${vh} video. Frames are rendered at exact source times. Keep this tab open until the download starts.`, 0);
     const canvas = document.createElement("canvas");
     canvas.width = vw;
@@ -1709,7 +1798,7 @@ $("exportVideo").onclick = async event => {
     await enc.writeFile(sourceName, new Uint8Array(await exportFile.arrayBuffer()));
     // Timestamped picture frames and audio from the original source share time zero.
     const inputs = ["-y", "-i", inputName, "-i", sourceName, "-map", "0:v:0", "-map", "1:a:0?"]; // -y: overwrite leftovers
-    const output = ["-c:a", "aac", "-b:a", "256k", "-t", String(video.duration), "-shortest", "-movflags", "+faststart", outputName];
+    const output = ["-c:a", "aac", "-b:a", "256k", "-t", String(video.duration), "-movflags", "+faststart", outputName];
     ffmpegJob = progress => status(`Converting to MP4... ${Math.round(progress * 100)}%`, 70 + progress * 30);
     try {
       status("Converting the video to MP4. For long or large videos this can take a while...", 72);
@@ -1774,7 +1863,8 @@ $("projectFile").onchange = async e => {
     if (typeof json.mediaName === "string") savedMediaName = json.mediaName;
     selected = blocks.length ? 0 : -1;
     renderAll();
-    status(`Opened a project with ${blocks.length} lines and ${manualDraft.length} draft lines.${mediaFile ? "" : " Choose its video or song to preview it."}${mismatchWarning()}`, 100);
+    const repairs = json.blocks.filter((b, i) => Number.isInteger(b?.lane) && blocks[i]?.lane !== b.lane).length;
+    status(`Opened a project with ${blocks.length} lines and ${manualDraft.length} draft lines.${repairs ? ` ${repairs} colliding saved lanes were moved to free lanes; all cue times were kept.` : ""}${mediaFile ? "" : " Choose its video or song to preview it."}${mismatchWarning()}`, 100);
   } catch (err) {
     status(`This file could not be opened as a project: ${err.message}.`, 0);
   }
@@ -1784,14 +1874,51 @@ $("projectFile").onchange = async e => {
 // is hidden or closed, so a reload or a closed tab does not lose work. The media file itself is
 // too large to store, so the user chooses it again.
 let lastAutosave = "";
-function autosave() {
-  const json = JSON.stringify(sessionData());
-  if (json !== lastAutosave && storageSet(STORAGE_KEY, json)) lastAutosave = json;
+function updateRecoveryControls() {
+  $("storageNotice").classList.toggle("hidden", !sessionStore.conflict);
+  const recoveries = sessionStore.recoveries(), select = $("recoveryDraft");
+  const selectedKey = select.value;
+  select.replaceChildren();
+  for (const item of recoveries) {
+    const option = document.createElement("option"); option.value = item.key;
+    option.textContent = `${new Date(item.savedAt).toLocaleString()} — ${item.data.mediaName || "Untitled project"} — ${item.data.blocks?.length || 0} lines`;
+    select.appendChild(option);
+  }
+  if (recoveries.some(item => item.key === selectedKey)) select.value = selectedKey;
+  $("browserRecovery").classList.toggle("hidden", !recoveries.length);
 }
+async function autosave(force = false) {
+  const json = JSON.stringify(sessionData());
+  if (json === lastAutosave && !force && !sessionStore.conflict) return;
+  const result = await sessionStore.save(json, force === true);
+  if (result.ok) lastAutosave = json;
+  if (result.error) status(result.error);
+  updateRecoveryControls();
+}
+window.addEventListener("storage", event => {
+  if (event.key === STORAGE_KEY && sessionStore.observe(event.newValue, JSON.stringify(sessionData()))) updateRecoveryControls();
+});
+$("downloadLocalDraft").onclick = () => $("saveProject").click();
+$("takeOverAutosave").onclick = async () => {
+  await autosave(true);
+  if (!sessionStore.conflict) status("This tab now controls autosave. The other saved version remains in Recover saved browser drafts.");
+};
+$("restoreRecovery").onclick = () => {
+  const saved = sessionStore.recoveries().find(item => item.key === $("recoveryDraft").value)?.data;
+  if (!saved) return;
+  sessionStore.preserve(JSON.stringify(sessionData()));
+  pushUndo();
+  blocks = sanitizeBlocks(saved.blocks); lyrics.value = typeof saved.lyrics === "string" ? saved.lyrics : "";
+  manualDraft = sanitizeBlocks(saved.manualDraft); manualSelected = saved.manualSelected ?? -1;
+  savedMediaName = saved.mediaName || ""; applyStyle(saved.style); selected = blocks.length ? 0 : -1;
+  sessionStore.conflict = true;
+  renderManualDraft(); renderAll(); updateRecoveryControls();
+  status("Recovery draft opened. Choose its media again, then download the project or use this tab for autosave.");
+};
 
 function restoreSession() {
   let saved = null;
-  try { saved = JSON.parse(storageGet(STORAGE_KEY) || "null"); } catch { saved = null; }
+  saved = sessionStore.restore();
   if (!saved || typeof saved !== "object") return;
   if (typeof saved.lyrics === "string") lyrics.value = saved.lyrics;
   applyStyle(saved.style);
@@ -1809,9 +1936,10 @@ function restoreSession() {
   }
 }
 
-setInterval(autosave, 2000);
+const autosaveTimer = setInterval(() => autosave(), 2000);
+updateRecoveryControls();
 document.addEventListener("visibilitychange", () => { if (document.hidden) autosave(); });
-window.addEventListener("pagehide", autosave);
+window.addEventListener("pagehide", () => autosave());
 document.fonts.addEventListener("loadingdone", () => { shownKey = ""; renderPreview(); });
 
 // ---------------------------------------------------------------------------
@@ -1979,5 +2107,6 @@ if (matchMedia("(max-width: 680px)").matches) {
 
 setActiveTab("selected");
 restoreSession();
+updateRecoveryControls();
 renderAll();
 updateUndoButtons();

@@ -1,11 +1,35 @@
 // Shared by the DOM preview and canvas recorder. All coordinates are picture pixels.
 export const FONT_FAMILIES = {
   sans: '"Studio Sans", "Studio Armenian", sans-serif',
-  serif: '"Studio Serif", "Studio Armenian Serif", serif'
+  serif: '"Studio Serif", "Studio Armenian Serif", serif',
+  montserrat: '"Studio Montserrat", "Studio Armenian", sans-serif',
+  oswald: '"Studio Oswald", "Studio Armenian", sans-serif',
+  mono: '"Studio Mono", "Studio Armenian", monospace',
+  comfortaa: '"Studio Comfortaa", "Studio Armenian", sans-serif',
+  playfair: '"Studio Playfair", "Studio Armenian Serif", serif',
+  script: '"Studio Script", "Studio Armenian Serif", cursive'
 };
+export const FONT_NAMES = { sans: "Noto Sans", serif: "Noto Serif", montserrat: "Montserrat", oswald: "Oswald", mono: "Roboto Mono", comfortaa: "Comfortaa", playfair: "Playfair Display", script: "Dancing Script" };
 export const positionOf = (cue, style) => ({ x: cue.x ?? style.x, y: cue.y ?? style.y });
 export const fontOf = (cue, style) => FONT_FAMILIES[cue.font ?? style.font] || FONT_FAMILIES.sans;
+export const fontSpec = (cue, style, size) => `${(cue.italic ?? style.italic) ? "italic " : ""}${cue.weight ?? style.weight ?? 800} ${size}px ${fontOf(cue, style)}`;
 export const overlaps = (a, b) => a.start < b.end - 1e-7 && b.start < a.end - 1e-7;
+export function laneConflicts(cues) {
+  return cues.some((cue, index) => cues.slice(index + 1).some(other => cue.lane === other.lane && overlaps(cue, other)));
+}
+// Reserve untouched cues first. Only cues changed by this action may take a new lane.
+export function resolveLanes(cues, changedIds = new Set(cues.map(cue => cue.id))) {
+  const resolved = cues.map(cue => ({ ...cue }));
+  const placed = resolved.filter(cue => !changedIds.has(cue.id));
+  for (const cue of resolved.filter(cue => changedIds.has(cue.id))) {
+    if (placed.some(other => cue.lane === other.lane && overlaps(cue, other))) {
+      cue.lane = 0;
+      while (placed.some(other => cue.lane === other.lane && overlaps(cue, other))) cue.lane++;
+    }
+    placed.push(cue);
+  }
+  return resolved;
+}
 export function assignLanes(cues) {
   const ids = new Set();
   for (const cue of cues) {
@@ -23,17 +47,17 @@ export function keepInside(middle, size, start, length, margin) {
   const low = start + margin + size / 2, high = start + length - margin - size / 2;
   return low > high ? start + length / 2 : Math.min(high, Math.max(low, middle));
 }
-export function captionLayouts(ctx, cues, style, width, height, scale = 1) {
+function placeCaptions(ctx, cues, style, width, height, scale, shrink = 1) {
   const margin = height * .02;
   const ordered = [...cues].sort((a, b) => a.start - b.start || String(a.id).localeCompare(String(b.id)));
   const result = [];
   for (const cue of ordered) {
     const family = fontOf(cue, style), position = positionOf(cue, style);
-    const padX = style.box ? 12 * scale : 0, padY = style.box ? 6 * scale : 0;
+    const padX = style.box ? 12 * scale * shrink : 0, padY = style.box ? 6 * scale * shrink : 0;
     const maxWidth = Math.max(1, Math.min(width * ((cue.width ?? 80) / 100), width - margin * 2 - padX * 2));
-    let size = (cue.size ?? style.size) * scale, lines, textWidth, boxHeight;
+    let size = (cue.size ?? style.size) * scale * shrink, lines, textWidth, boxHeight;
     const measure = () => {
-      ctx.font = `800 ${size}px ${family}`;
+      ctx.font = fontSpec(cue, style, size);
       lines = [];
       for (const paragraph of String(cue.text).split('\n')) {
         let line = '';
@@ -67,6 +91,29 @@ export function captionLayouts(ctx, cues, style, width, height, scale = 1) {
       if (valid.length) y = valid[0];
     }
     result.push({ cue, family, size, lines, x, y, boxWidth, boxHeight, padX, padY });
+  }
+  return result;
+}
+
+export function captionLayouts(ctx, cues, style, width, height, scale = 1) {
+  const intersects = (a, b) => Math.abs(a.x - b.x) < (a.boxWidth + b.boxWidth) / 2 - 1e-6 && Math.abs(a.y - b.y) < (a.boxHeight + b.boxHeight) / 2 - 1e-6;
+  const ordinary = placeCaptions(ctx, cues, style, width, height, scale);
+  if (!ordinary.some((a, i) => ordinary.slice(i + 1).some(b => intersects(a, b)))) return ordinary;
+  // Reflow dense groups into rows and reduce font/padding together. Saved style stays intact.
+  const available = height * .96;
+  let factor = 1, result, total, gap;
+  for (let attempt = 0; attempt < 100; attempt++) {
+    result = placeCaptions(ctx, cues, style, width, height, scale, factor);
+    gap = 4 * scale * factor;
+    total = result.reduce((sum, l) => sum + l.boxHeight, 0) + gap * Math.max(0, result.length - 1);
+    if (total <= available) break;
+    factor *= .85;
+  }
+  const desired = result.reduce((sum, l) => sum + positionOf(l.cue, style).y / 100 * height, 0) / result.length;
+  let top = keepInside(desired, total, 0, height, height * .02) - total / 2;
+  for (const layout of result) {
+    layout.y = top + layout.boxHeight / 2; layout.dense = true;
+    top += layout.boxHeight + gap;
   }
   return result;
 }

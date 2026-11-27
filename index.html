@@ -42,7 +42,7 @@
     <aside class="panel">
       <div class="panel-head">Source</div>
       <div class="panel-body">
-        <div class="field"><label for="media">Video or audio</label><input id="media" class="file" type="file" accept="video/*,audio/*,.mp3,.wav,.m4a,.mp4,.webm"><div class="hint">Your file stays on this device. Nothing is uploaded.</div>
+        <div class="field"><label for="media">Video or audio</label><input id="media" class="file" type="file" accept="video/*,audio/*,.mp3,.wav,.m4a,.mp4,.webm"><div class="hint">Audio, video and lyrics are processed in this browser. AI and encoder components are downloaded as needed. Draft text and filenames may be saved in this browser.</div>
           <details class="more" id="vocalsOption">
             <summary>Have the vocals as a separate file?</summary>
             <input id="vocals" class="file" type="file" accept="audio/*,video/*,.mp3,.wav,.m4a" aria-label="Vocals-only file">
@@ -52,6 +52,8 @@
         <div class="field"><label for="lyrics">Lyrics</label><textarea id="lyrics" class="lyrics" placeholder="Paste lyrics here. One subtitle line per line."></textarea><div class="row" style="margin-top:7px"><button type="button" class="ghost" id="loadText">Load .txt</button><input id="textFile" class="hidden" type="file" accept=".txt,text/plain"></div></div>
         <div class="field"><label>Timing</label><div class="row"><button type="button" class="primary grow" id="generate">Time with AI</button></div><div class="row" style="margin-top:7px"><button type="button" class="ghost grow" id="tapAlong">Tap along</button><button type="button" class="ghost grow" id="manualTiming">Split evenly</button></div><div class="hint" style="margin-top:7px"><b>Time with AI</b> listens to the song and finds when each line of your lyrics is sung. AI timing supports Latin, Armenian and Cyrillic scripts. Other scripts need Tap along or Split evenly; mixed or guessed lines are marked for review. The first time, it downloads a 300 MB model, which can take a few minutes; after that the browser keeps it.<br><b>Tap along</b> plays the song while you hold a button during each line. It takes one listen and is the most exact way when the AI gets lines wrong.<br><b>Split evenly</b> gives every line the same length, so you can set the times yourself.</div><div id="manualEditor"></div></div>
         <div id="status" class="status" style="margin-top:10px" role="status" aria-live="polite">Ready. Your work is saved in this browser automatically.</div><div class="progress"><i id="progress"></i></div>
+        <div id="storageNotice" class="edit-notice hidden" role="alert">Another tab saved a different version. This tab is kept as a recovery draft. Download it, or choose to continue autosaving from this tab.<div><button type="button" class="ghost" id="downloadLocalDraft">Download this tab’s project</button><button type="button" class="primary" id="takeOverAutosave">Use this tab for autosave</button></div></div>
+        <details id="browserRecovery" class="more hidden"><summary>Recover saved browser drafts</summary><label>Saved draft<select id="recoveryDraft"></select></label><button type="button" class="ghost" id="restoreRecovery">Open selected draft</button></details>
       </div>
     </aside>
     <div class="main-editor">
@@ -60,6 +62,7 @@
           <div class="panel-head"><span>Preview</span><span class="timecode" id="clock">00:00.00</span></div>
           <div class="stage"><div class="video-wrap" id="videoWrap"><div class="empty-stage" id="emptyStage">Choose a video or song to start previewing</div><video id="video" controls controlslist="nofullscreen noremoteplayback" disablepictureinpicture playsinline class="hidden"></video><div id="overlay" class="preview-layer"></div><button type="button" class="ghost fullscreen-button" id="fullscreen" aria-label="Toggle caption fullscreen">⛶ Fullscreen</button></div>
             <div class="stage-tools"><div class="row"><button type="button" class="ghost" id="prevBlock">◀ Previous</button><button type="button" class="ghost" id="nextBlock">Next ▶</button></div><div class="hint">Drag a caption to change the active position controls</div></div>
+            <div id="layoutNotice" class="hint hidden" role="status">Dense captions were reflowed and reduced to fit. Shorten text or reduce simultaneous lines for larger text. Saved sizes and positions are kept.</div>
           </div>
         </section>
       </div>
@@ -75,12 +78,15 @@
             <button type="button" class="ghost" id="addBlock">+ Add line</button>
           </div>
           <div class="panel-body tab-panel-body">
+            <div id="timingNotice" class="edit-notice hidden" role="status"></div>
             <div class="tab-content active" data-panel="selected" id="inspector"><div class="hint">Time your lyrics or select a line to edit it.</div></div>
             <div class="tab-content" data-panel="style" id="stylePanel">
               <div class="hint">Color, outline and box apply to every line. Global position and font apply to lines without their own overrides. Text size replaces individual sizes; set an individual size afterward in <b>Selected line</b>.</div>
               <div class="editor-row"><label>Global X (%)<input id="styleX" type="range" min="5" max="95" step="0.1" value="50"></label><label>Global Y (%)<input id="styleY" type="range" min="5" max="95" step="0.1" value="86"></label></div>
               <output id="globalPositionReadout">X 50% · Y 86%</output>
               <label>Global font<select id="styleFont"><option value="sans">Noto Sans (English / Armenian)</option><option value="serif">Noto Serif (English / Armenian)</option></select></label>
+              <div class="editor-row"><label>Global weight<select id="styleWeight"><option value="400">Regular</option><option value="600">Semibold</option><option value="800" selected>Extra bold</option></select></label><label class="style-check"><input id="styleItalic" type="checkbox"> Italic</label></div>
+              <div class="hint">All eight fonts use bundled Armenian glyphs. Decorative fonts use Noto Armenian as a fallback for Armenian text.</div>
               <div class="hint">New lines use global position and font. Existing overrides are kept. In this tab, dragging a caption moves the global position.</div>
               <div class="editor-row"><label>Text size<input id="styleSize" type="number" inputmode="numeric" min="12" max="120" step="1" value="36"></label><label>Text color<input id="styleColor" type="color" value="#ffffff"></label></div>
               <div class="editor-row"><label>Outline width<input id="styleOutlineWidth" type="number" inputmode="numeric" min="0" max="12" step="1" value="0"></label><label>Outline color<input id="styleOutline" type="color" value="#000000"></label></div>
