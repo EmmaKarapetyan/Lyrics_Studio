@@ -58,7 +58,7 @@
     </aside>
     <div class="main-editor">
       <div class="left-stack">
-        <section class="panel">
+        <section class="panel" id="previewCard">
           <div class="panel-head"><span>Preview</span><span class="timecode" id="clock">00:00.00</span></div>
           <div class="stage"><div id="previewShell" class="preview-shell">
             <div class="video-wrap" id="videoWrap"><div class="empty-stage" id="emptyStage">Choose a video or song to start previewing</div><video id="video" disablepictureinpicture playsinline class="hidden"></video><div id="overlay" class="preview-layer"></div><button type="button" id="globalPositionHandle" class="global-position-handle hidden" aria-label="Global position. Drag or use arrow keys; Shift moves faster."><span>✥</span><small>Global position</small></button></div>
@@ -90,28 +90,33 @@
             <div id="timingNotice" class="edit-notice hidden" role="status"></div>
             <div class="tab-content active" data-panel="selected" role="tabpanel" aria-labelledby="tab-selected" id="inspector"><div class="hint">Time your lyrics or select a line to edit it.</div></div>
             <div class="tab-content" data-panel="style" role="tabpanel" aria-labelledby="tab-style" id="stylePanel">
-              <h3 class="style-section-title">Position</h3>
-              <div class="hint">The blue handle moves the global anchor. Custom line positions stay in place.</div>
-              <div id="positionScopeNotice" class="scope-notice hidden"><span>This line uses a custom position. Dragging it here won’t change global X/Y.</span><button type="button" class="ghost" id="useSelectedGlobalPosition">Use global position for this line</button></div>
-              <div class="editor-row"><label>Global X (%)<input id="styleX" type="range" min="5" max="95" step="0.1" value="50"><input id="styleXNumber" type="number" min="5" max="95" step="0.1" value="50" aria-label="Global X percent"></label><label>Global Y (%)<input id="styleY" type="range" min="5" max="95" step="0.1" value="86"><input id="styleYNumber" type="number" min="5" max="95" step="0.1" value="86" aria-label="Global Y percent"></label></div>
-              <output id="globalPositionReadout">X 50% · Y 86%</output>
-              <button type="button" class="ghost" id="centerGlobalPosition">Center global position</button>
-              <h3 class="style-section-title">Typography</h3>
-              <label>Global font<select id="styleFont"><option value="sans">Noto Sans (English / Armenian)</option><option value="serif">Noto Serif (English / Armenian)</option></select></label>
-              <div id="fontAvailabilityHint" class="hint"></div>
-              <div class="editor-row"><label>Default weight<select id="styleWeight"><option value="400">Regular</option><option value="600">Semibold</option><option value="800" selected>Extra bold</option></select></label><label class="style-check"><input id="styleItalic" type="checkbox"> Italic</label></div>
-              <div class="hint">Default weight affects inheriting lines. Custom weights stay unchanged until you apply this weight to all lines. Undo restores them.</div><button type="button" class="ghost" id="applyWeightAll">Apply current weight to all lines</button>
-              <div class="hint">Choose from Armenian fonts with their own letterforms, including modern, monospaced, vintage and dotted styles. Latin-only fonts are listed separately.</div>
-              <div id="fontOverrideNotice" class="hint hidden"></div><button type="button" class="ghost" id="applyFontAll">Apply font to all lines</button>
-              <details class="more" id="armenianFontSamples"><summary>Compare Armenian fonts</summary><div class="hint">Samples use regular weight.</div><div id="armenianFontSampleList" class="font-sample-list"></div></details>
-              <div id="styleSwatch" class="style-swatch" aria-label="Global font sample">AaBb · Հայերեն</div>
-              <div class="editor-row"><label>Default size (12–120 px)<input id="styleSize" type="number" inputmode="numeric" min="12" max="120" step="1" value="36"></label><label>Text color<input id="styleColor" type="color" value="#ffffff"></label></div>
-              <div class="hint">Default size affects inheriting lines. Custom sizes stay unchanged.</div><button type="button" class="ghost" id="applySizeAll">Apply default size to all lines</button>
-              <h3 class="style-section-title">Effects</h3>
-              <div class="editor-row"><label>Outline width<input id="styleOutlineWidth" type="number" inputmode="numeric" min="0" max="12" step="1" value="0"></label><label>Outline color<input id="styleOutline" type="color" value="#000000"></label></div>
-              <label class="style-check"><input id="styleBox" type="checkbox"> Background box behind the text</label>
-              <div class="editor-row"><label>Box color<input id="styleBoxColor" type="color" value="#000000"></label><label>Box opacity <span id="styleBoxOpacityValue">35%</span><input id="styleBoxOpacity" type="range" min="0" max="1" step="0.05" value="0.35"></label></div>
-              <button type="button" class="ghost" id="resetStyle">Reset to the default style</button>
+              <section class="editor-section" aria-labelledby="globalPositionHeading">
+                <div class="section-heading"><h3 id="globalPositionHeading">Position</h3><button type="button" class="ghost compact" id="centerGlobalPosition">Center</button></div>
+                <div id="positionScopeNotice" class="scope-notice hidden"><span>This line has a custom position.</span><button type="button" class="ghost compact" id="useSelectedGlobalPosition">Use global for this line</button></div>
+                <div class="editor-row"><label>X (%)<input id="styleX" type="range" min="5" max="95" step="0.1" value="50" aria-label="Global X slider"><input id="styleXNumber" type="number" min="5" max="95" step="0.1" value="50" aria-label="Global X percent"></label><label>Y (%)<input id="styleY" type="range" min="5" max="95" step="0.1" value="86" aria-label="Global Y slider"><input id="styleYNumber" type="number" min="5" max="95" step="0.1" value="86" aria-label="Global Y percent"></label></div>
+                <output id="globalPositionReadout" class="hint">X 50% · Y 86%</output>
+                <details class="editor-help"><summary>Position help</summary><p>Use the blue handle or X/Y controls to move the global anchor. Lines with custom positions stay in place. Dragging a custom caption does not change the global anchor.</p></details>
+              </section>
+              <section class="editor-section" aria-labelledby="globalTypeHeading">
+                <h3 id="globalTypeHeading">Typography</h3>
+                <label>Default font<select id="styleFont"><option value="sans">Noto Sans</option><option value="serif">Noto Serif</option></select></label>
+                <div id="fontAvailabilityHint" class="hint"></div>
+                <div class="section-actions"><button type="button" class="ghost compact" id="applyFontAll">Apply font to all</button></div><div class="replace-note">Replaces custom font families. Undo restores them.</div><div id="fontOverrideNotice" class="hint hidden"></div>
+                <div class="editor-row"><label>Default weight<select id="styleWeight"><option value="400">Regular</option><option value="600">Semibold</option><option value="800" selected>Extra bold</option></select></label><label class="style-check"><input id="styleItalic" type="checkbox"> Italic</label></div>
+                <div class="section-actions"><button type="button" class="ghost compact" id="applyWeightAll">Apply weight to all</button></div><div class="replace-note">Replaces custom weights. Undo restores them.</div>
+                <div class="editor-row"><label>Default size (12–120 px)<input id="styleSize" type="number" inputmode="numeric" min="12" max="120" step="1" value="36"></label><label>Text color<input id="styleColor" type="color" value="#ffffff"></label></div>
+                <div class="section-actions"><button type="button" class="ghost compact" id="applySizeAll">Apply size to all</button></div><div class="replace-note">Replaces custom sizes. Undo restores them.</div>
+                <details class="editor-help"><summary>Defaults and overrides</summary><p>Changing the default font, weight or size updates inheriting lines. Custom values stay unchanged until you use the matching Apply to all action. Italic also supports per-line overrides. Position and other style settings are kept.</p><p>Armenian fonts have their own letterforms. Latin fonts share an Armenian fallback; saved projects keep their original font choices.</p></details>
+                <details class="editor-help" id="armenianFontSamples"><summary>Compare Armenian fonts</summary><div class="hint">Samples use regular weight.</div><div id="armenianFontSampleList" class="font-sample-list"></div></details>
+                <div id="styleSwatch" class="style-swatch" aria-label="Global font sample">AaBb · Հայերեն</div>
+              </section>
+              <section class="editor-section" aria-labelledby="globalEffectsHeading">
+                <h3 id="globalEffectsHeading">Effects</h3>
+                <div class="editor-row"><label>Outline width<input id="styleOutlineWidth" type="number" inputmode="numeric" min="0" max="12" step="1" value="0"></label><label>Outline color<input id="styleOutline" type="color" value="#000000"></label></div>
+                <label class="style-check"><input id="styleBox" type="checkbox"> Background box</label>
+                <div class="editor-row"><label>Box color<input id="styleBoxColor" type="color" value="#000000"></label><label><span>Box opacity <span id="styleBoxOpacityValue">35%</span></span><input id="styleBoxOpacity" type="range" min="0" max="1" step="0.05" value="0.35"></label></div>
+              </section>
+              <div class="editor-footer"><button type="button" class="ghost compact" id="resetStyle">Reset defaults</button><span class="hint">Custom line styles stay in place.</span></div>
             </div>
             <div class="tab-content" data-panel="edit" role="tabpanel" aria-labelledby="tab-edit" id="editPanel"><div id="editBlockList" class="edit-block-list"></div></div>
             <div class="tab-content" data-panel="list" role="tabpanel" aria-labelledby="tab-list" id="listPanel"><div id="blockList" class="block-list"></div></div>

@@ -1016,7 +1016,31 @@ function renderInspector() {
   const unsureNote = b.unsure
     ? '<div class="unsure-note">The AI was not sure about this line. Play it, and fix the times if they are off.<br><button type="button" class="ghost" id="markRight">The times are right</button></div>'
     : "";
-  box.innerHTML = `${unsureNote}<div class="field"><label for="editText">Text</label><textarea id="editText" class="lyrics" style="height:70px">${escapeHtml(b.text)}</textarea></div><div class="editor-row"><label>Saved size (12–160 px) <span id="sizeScope" class="scope-badge"></span><input id="editSize" type="number" min="12" max="160" value="${b.size ?? style.size}"></label><label>Line width (%)<input id="editWidth" type="number" min="20" max="100" value="${b.width ?? 80}"></label></div><div id="selectedFitInfo" class="hint"></div><button type="button" class="ghost" id="resetCueSize">Use global size</button><div class="editor-row" style="margin-top:8px"><label>Start (s)<input id="editStart" type="text" inputmode="decimal" value="${b.start.toFixed(2)}"></label><label>End (s)<input id="editEnd" type="text" inputmode="decimal" value="${b.end.toFixed(2)}"></label></div><div class="row" style="margin-top:8px"><button type="button" class="ghost" id="setStart">Start here</button><button type="button" class="ghost" id="setEnd">End here</button></div><div class="hint" style="margin-top:5px">"Here" means the current video position.</div><div class="field" style="margin-top:14px"><label>Position <span id="positionScope" class="scope-badge"></span> <span class="hint" id="cuePositionReadout">X ${Math.round(positionOf(b, style).x)}% · Y ${Math.round(positionOf(b, style).y)}%</span></label><input id="posX" class="range" type="range" min="5" max="95" value="${positionOf(b, style).x}" aria-label="Horizontal position"><input id="posY" class="range" type="range" min="5" max="95" value="${positionOf(b, style).y}" aria-label="Vertical position"></div><button type="button" class="ghost" id="resetCuePosition">Use global position</button><label>Font <span id="fontScope" class="scope-badge"></span><select id="cueFont"><option value="">Use global</option>${fontOptions()}</select></label><div class="editor-row"><label>Weight<select id="cueWeight"><option value="">Use global</option><option value="400">Regular</option><option value="600">Semibold</option><option value="800">Extra bold</option></select></label><label>Slant<select id="cueItalic"><option value="">Use global</option><option value="false">Upright</option><option value="true">Italic</option></select></label></div><button type="button" class="ghost" id="resetCueFont">Use global font style</button><button type="button" class="ghost" id="useGlobal">Use global position and font style</button><button type="button" class="danger" id="deleteSelected" style="width:100%">Delete line</button>`;
+  box.innerHTML = `${unsureNote}
+    <section class="editor-section" aria-labelledby="cueTextHeading">
+      <h3 id="cueTextHeading">Text</h3>
+      <label for="editText">Caption<textarea id="editText" class="lyrics" style="height:76px">${escapeHtml(b.text)}</textarea></label>
+    </section>
+    <section class="editor-section" aria-labelledby="cueTimingHeading">
+      <h3 id="cueTimingHeading">Timing</h3>
+      <div class="editor-row"><label>Start (s)<input id="editStart" type="text" inputmode="decimal" value="${b.start.toFixed(2)}"></label><label>End (s)<input id="editEnd" type="text" inputmode="decimal" value="${b.end.toFixed(2)}"></label></div>
+      <div class="section-actions"><button type="button" class="ghost compact" id="setStart" title="Set start to the current playhead">Start here</button><button type="button" class="ghost compact" id="setEnd" title="Set end to the current playhead">End here</button></div>
+      <details class="editor-help"><summary>Timing help</summary><p>Here means the current playhead. Start must be before End. If a timing overlaps a line in the same lane, you can choose a free lane. Undo restores the previous timing.</p></details>
+    </section>
+    <section class="editor-section" aria-labelledby="cueStyleHeading">
+      <h3 id="cueStyleHeading">Position &amp; style</h3>
+      <div class="section-heading"><span>Position <span id="positionScope" class="scope-badge"></span></span><button type="button" class="ghost compact" id="resetCuePosition">Use global position</button></div>
+      <div class="editor-row"><label>X (%)<input id="posX" class="range" type="range" min="5" max="95" value="${positionOf(b, style).x}" aria-label="Horizontal position"></label><label>Y (%)<input id="posY" class="range" type="range" min="5" max="95" value="${positionOf(b, style).y}" aria-label="Vertical position"></label></div>
+      <div id="cuePositionReadout" class="hint">X ${Math.round(positionOf(b, style).x)}% · Y ${Math.round(positionOf(b, style).y)}%</div>
+      <label style="margin-top:12px"><span>Font <span id="fontScope" class="scope-badge"></span></span><select id="cueFont"><option value="">Use global</option>${fontOptions()}</select></label>
+      <div class="editor-row"><label>Weight<select id="cueWeight"><option value="">Use global</option><option value="400">Regular</option><option value="600">Semibold</option><option value="800">Extra bold</option></select></label><label>Slant<select id="cueItalic"><option value="">Use global</option><option value="false">Upright</option><option value="true">Italic</option></select></label></div>
+      <div class="section-actions"><button type="button" class="ghost compact" id="resetCueFont">Use global font style</button></div>
+      <div class="editor-row"><label><span>Size (12–160 px) <span id="sizeScope" class="scope-badge"></span></span><input id="editSize" type="number" min="12" max="160" value="${b.size ?? style.size}"></label><label>Line width (%)<input id="editWidth" type="number" min="20" max="100" value="${b.width ?? 80}"></label></div>
+      <div id="selectedFitInfo" class="hint"></div>
+      <div class="section-actions"><button type="button" class="ghost compact" id="resetCueSize">Use global size</button></div>
+      <details class="editor-help"><summary>Style help</summary><p>Inherited values follow Global style. Dragging this caption or choosing local settings creates an override for this line. Reset position, font or size independently; fitted text may render smaller than its saved size.</p></details>
+    </section>
+    <div class="editor-footer"><button type="button" class="ghost compact" id="useGlobal">Reset position &amp; font</button><button type="button" class="danger compact" id="deleteSelected">Delete line</button></div>`;
   $("editText").oninput = e => { b.text = e.target.value; renderPreview(); renderBlocks(); renderTimeline(); };
   bindBoundedNumber($("editSize"), { min: 12, max: 160, get: () => b.size ?? style.size, apply: value => { b.size = value; renderPreview(); updateStyleFeedback(); } });
   bindBoundedNumber($("editWidth"), { min: 20, max: 100, get: () => b.width ?? 80, apply: value => { b.width = value; renderPreview(); } });
@@ -1193,12 +1217,11 @@ function reorderLyricsBox(oldTexts, newTexts) {
 }
 
 // Dragging a line by its number. The row follows the pointer, the other rows slide apart to show
-// where it will go, and near the top or bottom edge the list (or, on a phone, the page) scrolls.
+// where it will go; near the edges, the editor body scrolls while its header stays put.
 let reorder = null, suppressRowClickUntil = 0;
 
 function reorderScroller() {
-  const list = $("editBlockList");
-  return list.scrollHeight > list.clientHeight + 1 ? list : null; // null: the page scrolls
+  return $("editBlockList").closest(".tab-panel-body");
 }
 
 function startReorder(e, from) {
@@ -1635,7 +1658,9 @@ $("prevBlock").onclick = () => stepBlock(-1);
 $("nextBlock").onclick = () => stepBlock(1);
 
 let pendingAddLineOffer = null;
+const ADD_LINE_STATUS = "Not enough time remains for a readable caption. Choose an option beside Add line.";
 function dismissAddLineOffer() {
+  if (pendingAddLineOffer && $("status").textContent === ADD_LINE_STATUS) status("Add line options closed. Click Add line at the current playhead.");
   pendingAddLineOffer = null;
   $("addLineNotice").classList.add("hidden");
   $("addLineNotice").replaceChildren();
@@ -1665,7 +1690,7 @@ $("addBlock").onclick = () => {
       status(`Playhead moved to ${fmt(start)}. Click Add line when ready; no line was added.`);
     };
     $("cancelAddLine").onclick = () => { dismissAddLineOffer(); $("addBlock").focus(); };
-    status("Not enough time remains for a readable caption. Choose an option beside Add line.");
+    status(ADD_LINE_STATUS);
     return;
   }
   addNewLine(t, Math.min(end, t + 2));
@@ -1693,7 +1718,10 @@ $("textFile").onchange = async e => {
 };
 
 let activeTab = "selected";
+const tabScrollPositions = new Map();
 function setActiveTab(tabName) {
+  const scroller = document.querySelector(".tab-panel-body");
+  tabScrollPositions.set(activeTab, scroller.scrollTop);
   activeTab = tabName;
   document.querySelectorAll(".tab-button").forEach(btn => {
     const current = btn.dataset.tab === tabName;
@@ -1704,6 +1732,7 @@ function setActiveTab(tabName) {
     panel.classList.toggle("active", current); panel.hidden = !current;
   });
   renderPreview();
+  scroller.scrollTop = tabScrollPositions.get(tabName) || 0;
 }
 document.querySelectorAll(".tab-button").forEach(btn => {
   btn.onclick = () => setActiveTab(btn.dataset.tab);

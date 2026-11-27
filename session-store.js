@@ -36,15 +36,17 @@ export class SessionStore {
     } catch { return null; }
   }
   preserve(json, id = this.writer, kind = "conflict", savedAt = new Date().toISOString()) {
-    const data = JSON.parse(payload(json)), key = this.key + ".recovery." + id;
+    const data = JSON.parse(payload(json));
+    let key = this.key + ".recovery." + id;
     const copies = this.recoveries(), comparable = recoveryPayload(data), same = item => recoveryPayload(item.data) === comparable;
     const existing = copies.find(item => item.key === key);
-    if (existing && same(existing)) {
-      if (existing.kind !== kind) this.storage?.setItem(key, JSON.stringify({ data: existing.data, savedAt: existing.savedAt, kind }));
-      return;
-    }
-    // A refresh creates a new writer, but must reuse an unchanged recovery copy.
+    // Saved copies are immutable. A tab can normalize or edit a project after
+    // reload; that must never rewrite an older copy under the same identifier.
     if (copies.some(item => (!item.kind || item.kind === kind) && same(item))) return;
+    if (existing) {
+      if (same(existing)) savedAt = existing.savedAt;
+      key = this.key + ".recovery." + crypto.randomUUID();
+    }
     this.storage?.setItem(key, JSON.stringify({ data, savedAt: timestamp(savedAt), kind }));
   }
   observe(raw, json) {

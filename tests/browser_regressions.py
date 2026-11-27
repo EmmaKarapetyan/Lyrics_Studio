@@ -250,6 +250,7 @@ def main():
           const video=document.getElementById('video');await qa.waitForMedia(video,'seeked',()=>!video.seeking);
           assert(video.currentTime===0,'native Home did not reach start');
           assert(document.getElementById('addLineNotice').classList.contains('hidden')&&!document.getElementById('addEndingLine'),'EOF warning/action survived Home');
+          assert(!document.getElementById('status').textContent.includes('Choose an option beside Add line'),'closed offer left a stale status');
           window.qaStaleEndingButton.click();delete window.qaStaleEndingButton;assert(qa.state().blocks.length===3,'detached stale button added an ending cue');
           document.getElementById('addBlock').click();const added=qa.state().blocks.at(-1);
           assert(added.start===0&&added.end===2,'main Add did not use the new playhead');qa.undo();
@@ -610,6 +611,57 @@ def main():
           assert(Math.abs(reference-qa.captionReferenceHeight())<.01,'video fullscreen changed reference height');
           await document.getElementById('fullscreen').onclick();qa.renderPreview();
         ''')
+        test('6F editor sizing, scrolling and focus remain stable across all four tabs', '''
+          window.qaCheckEditorLayout=async()=>{
+            const nextFrame=()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+            const video=document.getElementById('video'),step=(Number.isFinite(video.duration)?video.duration:12)/30;
+            qa.reset(Array.from({length:30},(_,i)=>({text:'Line '+(i+1)+' · Հայերեն',start:i*step,end:(i+1)*step})));
+            qa.setActiveTab('selected');await document.fonts.ready;await nextFrame();
+            const card=document.querySelector('.right-panel'),preview=document.getElementById('previewCard'),scroller=document.querySelector('.tab-panel-body'),timeline=document.querySelector('.timeline-panel');
+            document.querySelector('.main-editor').scrollIntoView({block:'start'});await nextFrame();
+            const base=card.getBoundingClientRect(),timelineTop=timeline.getBoundingClientRect().top+scrollY,pageY=scrollY;
+            for(const tab of ['selected','style','edit','list']){
+              document.getElementById('tab-'+tab).click();await nextFrame();
+              const r=card.getBoundingClientRect(),p=preview.getBoundingClientRect(),head=card.querySelector('.tab-head').getBoundingClientRect(),strip=card.querySelector('.tab-strip');
+              assert(Math.abs(r.height-p.height)<1&&Math.abs(r.top-p.top)<1&&Math.abs(r.bottom-p.bottom)<1,'editor does not match Preview on '+tab);
+              assert(Math.abs(r.height-base.height)<1&&Math.abs(r.width-base.width)<1,'tab changed editor size: '+tab);
+              assert(Math.abs(timeline.getBoundingClientRect().top+scrollY-timelineTop)<1,'tab moved timeline: '+tab);
+              assert(strip.scrollWidth<=strip.clientWidth+1,'desktop tabs have horizontal overflow');
+              scroller.scrollTop=scroller.scrollHeight;await nextFrame();
+              const last=document.querySelector('.tab-content.active').querySelectorAll('button,input,textarea,select,summary');const target=[...last].reverse().find(el=>!el.disabled&&el.getClientRects().length);
+              target.focus();await nextFrame();const t=target.getBoundingClientRect(),s=scroller.getBoundingClientRect();
+              assert(t.top>=s.top-1&&t.bottom<=s.bottom+1,'last control unreachable: '+tab);
+              assert(Math.abs(card.querySelector('.tab-head').getBoundingClientRect().top-head.top)<1&&Math.abs(scrollY-pageY)<1,'internal scroll moved header/page: '+tab);
+              assert(document.getElementById('addBlock').getBoundingClientRect().bottom<=s.top+1,'Add line scrolls with content');
+              assert(![...document.querySelector('.tab-content.active').querySelectorAll('.block-list,.edit-block-list')].some(el=>['auto','scroll'].includes(getComputedStyle(el).overflowY)),'nested list scroller remains');
+            }
+            qa.setActiveTab('selected');scroller.scrollTop=0;document.getElementById('deleteSelected').focus();await nextFrame();
+            assert(scroller.scrollTop>0,'focus did not reveal offscreen control');
+            qa.setActiveTab('edit');scroller.scrollTop=0;await nextFrame();
+            const grip=document.querySelector('.move-grip'),r=grip.getBoundingClientRect(),edge=scroller.getBoundingClientRect(),beforeDrag=JSON.stringify(qa.state().blocks);
+            grip.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,button:0,buttons:1,pointerId:123,clientX:r.x+r.width/2,clientY:r.y+r.height/2}));
+            grip.dispatchEvent(new PointerEvent('pointermove',{bubbles:true,buttons:1,pointerId:123,clientX:r.x+r.width/2,clientY:edge.bottom-5}));
+            for(let i=0;i<8;i++)await nextFrame();
+            assert(scroller.scrollTop>0&&Math.abs(scrollY-pageY)<1,'reorder scrolled the page instead of editor content');
+            grip.dispatchEvent(new PointerEvent('pointercancel',{bubbles:true,pointerId:123}));assert(JSON.stringify(qa.state().blocks)===beforeDrag,'cancelling reorder changed lines');
+            qa.setActiveTab('selected');
+            scroller.scrollTop=0;document.getElementById('tab-selected').focus();
+          };
+          await window.qaCheckEditorLayout();
+        ''')
+        request('POST',f'/session/{session}/goog/cdp/execute',{'cmd':'Emulation.setDeviceMetricsOverride','params':{'width':390,'height':950,'deviceScaleFactor':1,'mobile':False}})
+        test('6F narrow editor stacks and keeps its controls reachable', '''
+          const next=()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));await next();
+          const card=document.querySelector('.right-panel'),preview=document.getElementById('previewCard'),scroller=document.querySelector('.tab-panel-body');
+          assert(card.getBoundingClientRect().top>=preview.getBoundingClientRect().bottom,'narrow cards remain side by side');
+          for(const tab of ['selected','style','edit','list']){
+            document.getElementById('tab-'+tab).click();card.scrollIntoView({block:'start'});await next();
+            assert(card.getBoundingClientRect().right<=innerWidth,'narrow editor overflows');
+            const strip=document.querySelector('.tab-strip');assert(strip.scrollWidth<=strip.clientWidth+1,'narrow tabs overflow');
+            scroller.scrollTop=scroller.scrollHeight;await next();assert(scroller.scrollHeight<=scroller.scrollTop+scroller.clientHeight+2,'narrow last row unreachable');
+          }
+        ''')
+        request('POST',f'/session/{session}/goog/cdp/execute',{'cmd':'Emulation.clearDeviceMetricsOverride','params':{}})
         test('LS-18 export locks source changes and cancels during converter loading', '''
           const originalName=qa.state().savedMediaName;
           const restore=qa.deferConverter();const button=document.getElementById('exportVideo');
@@ -682,6 +734,7 @@ def main():
                 await qa.waitForMedia(video,'loadeddata',()=>video.readyState>=2);
                 const total=video.duration;
                 if(variant.portrait)assert(video.videoWidth%2===1,'portrait fixture did not reproduce odd display width: '+video.videoWidth);
+                if(variant.portrait)await window.qaCheckEditorLayout();
                 qa.reset([{text:'Opening',start:0,end:.3},{text:'TAIL Հայերեն',start:1,end:total}],{style:{font:'montserrat',weight:600,italic:true}});
                 if(variant.portrait){
                   video.currentTime=1.1;await qa.waitForMedia(video,'seeked',()=>!video.seeking);qa.renderPreview();
@@ -736,6 +789,12 @@ def main():
           assert(JSON.parse(localStorage.getItem(copyKey)).savedAt===stamp,'real edit changed the older copy');
           await reloaded.save(JSON.stringify(edited),true);
           assert(reloaded.recoveries().some(item=>item.kind==='previous'&&item.data.lyrics==='Other tab'&&item.savedAt===stamp),'takeover replaced the shared project original saved time');
+          const immutable=localStorage.getItem(copyKey),normalized={...data,style:{weight:800}};
+          store.preserve(JSON.stringify(normalized));const normalizedCopy=store.recoveries().find(item=>item.data.style?.weight===800);
+          assert(localStorage.getItem(copyKey)===immutable&&normalizedCopy&&normalizedCopy.key!==copyKey,'same-writer normalization rewrote a saved identifier/time');
+          const count=store.recoveries().length;store.preserve(JSON.stringify(normalized));assert(store.recoveries().length===count,'normalization created repeated versions');
+          store.preserve(JSON.stringify({...normalized,blocks:[{text:'A real later edit',start:0,end:4}]}));
+          assert(localStorage.getItem(copyKey)===immutable&&JSON.parse(localStorage.getItem(normalizedCopy.key)).data.blocks[0].text==='One box','later edit mutated an older recovery copy');
           for(const bad of [undefined,'not a date']){
             const legacyKey=key+'.recovery.legacy-'+String(bad),legacyData={lyrics:'Legacy '+String(bad),blocks:[]};
             localStorage.setItem(legacyKey,JSON.stringify({data:legacyData,savedAt:bad}));
