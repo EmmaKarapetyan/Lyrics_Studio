@@ -2176,6 +2176,22 @@ function refineMockupGlobal() {
   const positionHelp=position.querySelector("details"); positionHelp.hidden=true;
   const positionFooter=document.createElement("div"); positionFooter.className="position-footer"; position.append(positionFooter); positionFooter.append($("centerGlobalPosition"),$("globalPositionReadout"));
   for(const id of ["applyFontAll","applyWeightAll","applySizeAll","applyWidthAll"]) $(id).hidden=true;
+  const widthAction = $("applyWidthAll"), widthControls = widthAction.closest(".field-action-controls");
+  const widthMenu = document.createElement("div"); widthMenu.id="globalWidthMenu"; widthMenu.setAttribute("popover","auto"); widthMenu.setAttribute("role","menu"); widthMenu.setAttribute("aria-label","Global width actions");
+  const trigger = document.createElement("button"); trigger.id="globalWidthActions"; trigger.type="button"; trigger.className="ghost compact"; trigger.textContent="⋯"; trigger.title="Width actions"; trigger.setAttribute("aria-label","Global width actions"); trigger.setAttribute("aria-haspopup","menu"); trigger.setAttribute("aria-expanded","false"); trigger.setAttribute("aria-controls",widthMenu.id);
+  widthControls.append(trigger); panel.append(widthMenu); widthMenu.append(widthAction); widthAction.hidden=false; widthAction.setAttribute("role","menuitem");
+  const openWidthMenu = () => {
+    const rect=trigger.getBoundingClientRect(); widthMenu.style.left=`${Math.max(8,Math.min(innerWidth-210,rect.right-200))}px`; widthMenu.style.top=`${Math.min(innerHeight-60,rect.bottom+6)}px`;
+    widthMenu.showPopover(); widthAction.focus();
+  };
+  trigger.onclick=()=>widthMenu.matches(":popover-open") ? widthMenu.hidePopover() : openWidthMenu();
+  trigger.onkeydown=event=>{
+    if(event.key==="ArrowDown"){event.preventDefault();openWidthMenu();}
+    if(event.key==="Escape"&&widthMenu.matches(":popover-open")){event.preventDefault();widthMenu.hidePopover();}
+  };
+  widthMenu.addEventListener("toggle",()=>trigger.setAttribute("aria-expanded",String(widthMenu.matches(":popover-open"))));
+  widthMenu.onkeydown=event=>{if(event.key==="Escape"){event.preventDefault();widthMenu.hidePopover();trigger.focus({preventScroll:true});}};
+  widthAction.addEventListener("click",()=>{widthMenu.hidePopover();trigger.focus({preventScroll:true});});
   const styleHelp=more.querySelector("details:not(#armenianFontSamples)"); if(styleHelp) styleHelp.hidden=true;
   $("styleWeight").closest(".editor-row").classList.add("weight-slant-row");
 }
@@ -2776,6 +2792,21 @@ renderAll();
 updateUndoButtons();
 
 const editorScroller = document.querySelector(".tab-panel-body");
+editorScroller.addEventListener("wheel", event => {
+  if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.shiftKey || !event.deltaY || Math.abs(event.deltaX) > Math.abs(event.deltaY)) return;
+  const down = event.deltaY > 0;
+  const canScroll = element => down ? element.scrollTop < element.scrollHeight - element.clientHeight - 1 : element.scrollTop > 1;
+  // Let textareas and other nested scroll areas consume their own remaining space.
+  for (let node = event.target; node instanceof Element && node !== editorScroller; node = node.parentElement) {
+    if (/(auto|scroll)/.test(getComputedStyle(node).overflowY) && canScroll(node)) return;
+  }
+  if (canScroll(editorScroller)) return;
+  const page = document.scrollingElement;
+  if (!page || !canScroll(page)) return;
+  const delta = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? innerHeight : 1);
+  event.preventDefault();
+  window.scrollBy({ top: delta, left: 0, behavior: "instant" });
+}, { passive: false });
 let scrollInsetPending = false;
 function updateEditorScrollInset() {
   scrollInsetPending = false;

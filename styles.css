@@ -1341,7 +1341,7 @@ body.tapping .float-undo {
 .right-panel .tab-strip { display: flex; flex-wrap: nowrap; gap: 6px; overflow: visible; min-width: 0; padding: 0; }
 .right-panel .tab-button { min-width: 0; padding: 7px 10px; font-size: 12px; flex: 0 1 auto; }
 .right-panel #addBlock { font-size: 16px; padding: 9px 13px; white-space: nowrap; flex-shrink: 0; margin-left: auto; }
-.right-panel .tab-panel-body { flex: 1 1 0; min-height: 0; overflow: auto; overscroll-behavior: contain; scrollbar-gutter: stable; scroll-padding: 14px; }
+.right-panel .tab-panel-body { flex: 1 1 0; min-height: 0; overflow: auto; overscroll-behavior: contain auto; scrollbar-gutter: stable; scroll-padding: 14px; }
 .right-panel .tab-content { padding: 14px; }
 .right-panel .block-list, .right-panel .edit-block-list { max-height: none; overflow: visible; }
 .editor-section { margin: 0 0 16px; padding: 0 0 16px; border: 0; border-bottom: 1px solid var(--line); min-width: 0; }
@@ -1518,3 +1518,7 @@ body.tapping .float-undo {
 #stylePanel .weight-slant-row label.style-check { display:flex; align-items:center; gap:8px; margin:18px 0 0; }
 :is(#inspector,#stylePanel) [hidden] { display:none !important; }
 .field-action-controls:has(> button[hidden]) { grid-template-columns: minmax(0,1fr); column-gap:0; }
+.field-action-controls > #globalWidthActions { width: 26px; min-width: 26px; padding: 0; font-size: 17px; }
+#globalWidthMenu { position: fixed; margin: 0; padding: 6px; border: 1px solid #405d87; border-radius: 7px; background: #192331; color: #e4e9f2; box-shadow: 0 5px 20px #0006; }
+#globalWidthMenu button { padding: 8px 10px; background: #2b3e5d; color: #e4e9f2; border: 1px solid #405d87; border-radius: 4px; font-size: 12px; }
+#globalWidthMenu button:disabled { opacity: 1; background: #222e42; color: #9baac1; cursor: default; }
