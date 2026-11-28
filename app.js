@@ -600,6 +600,7 @@ function updateStyleFeedback() {
   if ($("cuePositionReadout") && b) { const pos = positionOf(b, style); $("cuePositionReadout").textContent = `X ${pos.x.toFixed(1)}% · Y ${pos.y.toFixed(1)}%`; }
   if ($("resetCuePosition")) $("resetCuePosition").disabled = Boolean(exportController) || !customPosition;
   if ($("resetCueSize")) $("resetCueSize").disabled = Boolean(exportController) || b?.size === undefined;
+  if ($("resetCueWidth")) $("resetCueWidth").disabled = Boolean(exportController) || b?.width === undefined;
   if ($("resetCueFont")) $("resetCueFont").disabled = Boolean(exportController) || !b || !["font", "weight", "italic"].some(key => b[key] !== undefined);
   if ($("selectedFitInfo") && b) {
     const rendered = renderedCaptionSizes.get(b.id), saved = b.size ?? style.size;
@@ -610,6 +611,7 @@ function updateStyleFeedback() {
     $("fitCaption").disabled = Boolean(exportController) || !layout.offFrame || layout.glyphOverflow || layout.tooTall;
     $("widenCaption").classList.toggle("hidden", !layout.glyphOverflow || layout.requiredWidth > 100);
     $("widenCaption").textContent = `Widen to ${layout.requiredWidth}%`;
+    $("widenCaption").title = "Fits the widest character only. Text height or position may still need adjustment.";
     $("widenCaption").disabled = Boolean(exportController);
 
   }
@@ -1105,7 +1107,7 @@ function renderInspector() {
       <div id="selectedFitInfo" class="hint"></div>
       <div id="captionOverflowInfo" class="hint" role="status"></div>
       <div id="selectedOverflowActions" class="section-actions hidden"><button type="button" class="ghost compact" id="fitCaption">Fit inside frame</button><button type="button" class="ghost compact" id="widenCaption">Widen box</button><span class="hint">Or keep this placement and choose Export as-is in the clipping review.</span></div>
-      <div class="section-actions"><button type="button" class="ghost compact" id="resetCueSize">Use global size</button></div>
+      <div class="section-actions"><button type="button" class="ghost compact" id="resetCueSize">Use global size</button><button type="button" class="ghost compact" id="resetCueWidth">Use global width</button></div>
       <details class="editor-help"><summary>Style help</summary><p>Inherited values follow Global style. Dragging this caption or choosing local settings creates an override for this line. Reset position, font or size independently. Box width is 1–100% of the picture, with no horizontal padding. Global width changes every line; Selected line width overrides this line only. Wrapping increases height without changing font size. Content outside the box or picture is clipped; increase width, reduce size, move inward or shorten the text. Captions at the same point overlap, with later cues in front.</p></details>
     </section>
     <div class="editor-footer"><button type="button" class="ghost compact" id="useGlobal">Reset position &amp; font</button><button type="button" class="danger compact" id="deleteSelected">Delete line</button></div>`;
@@ -1131,6 +1133,7 @@ function renderInspector() {
   $("resetCuePosition").onclick = () => resetCueStyle(b, ["x", "y"]);
   $("resetCueFont").onclick = () => resetCueStyle(b, ["font", "weight", "italic"]);
   $("resetCueSize").onclick = () => resetCueStyle(b, ["size"]);
+  $("resetCueWidth").onclick = () => resetCueStyle(b, ["width"]);
   $("deleteSelected").onclick = () => deleteBlock(selected);
   updateStyleFeedback();
 }
@@ -1952,6 +1955,13 @@ function applyGlobalStyle(changes) {
 $("applyFontAll").onclick = () => { pushUndo(); [...blocks, ...manualDraft].forEach(cue => delete cue.font); renderPreview(); renderInspector(); refreshFonts(); status("Every line now uses the selected global font. Undo restores individual fonts."); };
 $("applyWeightAll").onclick = () => { styleEditTarget = null; pushUndo(); [...blocks, ...manualDraft].forEach(cue => delete cue.weight); renderPreview(); renderInspector(); refreshFonts(); status(`Every line now uses weight ${style.weight}. Undo restores individual weights.`); };
 $("applySizeAll").onclick = () => { pushUndo(); [...blocks, ...manualDraft].forEach(b => delete b.size); renderPreview(); renderInspector(); status(`All lines now inherit the global size ${style.size}. Undo restores custom sizes.`); };
+$("applyWidthAll").onclick = () => {
+  styleEditTarget = null;
+  pushUndo();
+  applyGlobalStyle({ width: style.width });
+  renderPreview(); renderInspector();
+  status(`All lines now inherit the global width ${style.width}%. Undo restores custom widths.`);
+};
 $("centerGlobalPosition").onclick = e => { setStyle({ x: 50, y: 50 }, e.currentTarget); syncStyleInputs(); };
 $("useSelectedGlobalPosition").onclick = () => { if (blocks[selected]) resetCueStyle(blocks[selected], ["x", "y"]); };
 

@@ -204,3 +204,5 @@ The 55d57b25 follow-up checks literal widths from 1–100%, exact overlap, fixed
 ## License
 
 MIT. See [LICENSE](LICENSE). The embedded Lucide volume and fullscreen icons retain their ISC/MIT notices in [LUCIDE-LICENSE.txt](LUCIDE-LICENSE.txt).
+
+Global **Apply width to all** reapplies the current percentage to all cues and drafts, even when the number has not changed. Selected line **Use global width** clears only that line’s width override. Both actions support Undo/Redo and preserve other settings. Focusing or leaving an untouched width field does not replace local widths.
