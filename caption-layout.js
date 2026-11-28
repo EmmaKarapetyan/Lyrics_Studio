@@ -62,14 +62,18 @@ export function keepInside(middle, size, start, length, margin) {
   const low = start + margin + size / 2, high = start + length - margin - size / 2;
   return low > high ? start + length / 2 : Math.min(high, Math.max(low, middle));
 }
+const graphemeSegmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+const graphemes = text => [...graphemeSegmenter.segment(text)].map(part => part.segment);
+
 function placeCaptions(ctx, cues, style, width, height, scale) {
   const ordered = [...cues].sort((a, b) => a.start - b.start || String(a.id).localeCompare(String(b.id)));
   const result = [];
   for (const cue of ordered) {
     const family = fontOf(cue, style), position = positionOf(cue, style);
     // Width is the physical outer box, including padding. Text never resizes to fit.
-    const boxWidth = width * Math.min(100, Math.max(1, cue.width ?? 80)) / 100;
-    const padX = style.box ? Math.min(12 * scale, boxWidth * .15) : 0, padY = style.box ? 6 * scale : 0;
+    const boxWidth = width * Math.min(100, Math.max(1, cue.width ?? style.width ?? 80)) / 100;
+    // Painting a background must not change the text's usable horizontal width.
+    const padX = 0, padY = style.box ? 6 * scale : 0;
     const maxWidth = Math.max(.01, boxWidth - padX * 2);
     const size = (cue.size ?? style.size) * scale;
     let lines, textWidth, boxHeight;
@@ -83,7 +87,7 @@ function placeCaptions(ctx, cues, style, width, height, scale) {
           if (ctx.measureText(candidate).width <= maxWidth) { line = candidate; continue; }
           if (line) lines.push(line);
           line = '';
-          for (const letter of word) {
+          for (const letter of graphemes(word)) {
             if (line && ctx.measureText(line + letter).width > maxWidth) { lines.push(line); line = ''; }
             line += letter;
           }
@@ -95,10 +99,16 @@ function placeCaptions(ctx, cues, style, width, height, scale) {
     };
     measure();
     const x = position.x / 100 * width, y = position.y / 100 * height;
-    const overflow = textWidth > maxWidth + .01 || x - boxWidth / 2 < -.01 || x + boxWidth / 2 > width + .01 || y - boxHeight / 2 < 0 || y + boxHeight / 2 > height;
+    let widestGlyph = 0;
+    for (const glyph of new Set(graphemes(String(cue.text)))) widestGlyph = Math.max(widestGlyph, ctx.measureText(glyph).width);
+    const glyphOverflow = widestGlyph > maxWidth + .01;
+    const tooTall = boxHeight > height + .01;
+    const offFrame = x - boxWidth / 2 < -.01 || x + boxWidth / 2 > width + .01 || y - boxHeight / 2 < -.01 || y + boxHeight / 2 > height + .01;
+    const overflow = glyphOverflow || offFrame;
+    const requiredWidth = Math.max(1, Math.ceil(widestGlyph / width * 100));
     // Exact anchors allow intentional overlap. Later cues paint above earlier cues.
     // Content outside its box or the picture is clipped by both renderers.
-    result.push({ cue, family, size, lines, x, y, boxWidth, boxHeight, padX, padY, overflow });
+    result.push({ cue, family, size, lines, x, y, boxWidth, boxHeight, padX, padY, overflow, glyphOverflow, tooTall, offFrame, requiredWidth });
   }
   return result;
 }

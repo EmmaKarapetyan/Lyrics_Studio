@@ -35,8 +35,8 @@ export const qa = {
   simulateTap: () => { const b = blocks[0]; b.start = 1; b.end = 4.9; tap.pending.delete(0); tap.touched.add(b.id); tap.position = 1; },
   deferAI: () => { const original = loadAligner; let resolve; loadAligner = () => new Promise(r => resolve=r); return () => { loadAligner=original; resolve(); }; },
   deferConverter: () => { const original = loadFFmpeg; loadFFmpeg = () => new Promise(() => {}); return () => {loadFFmpeg=original;}; },
-  captureExport: () => { const original = downloadFile; let result; downloadFile = (blob,name,type) => { if(type==='video/mp4')result={blob,name}; else original(blob,name,type); }; return {get:()=>result,restore:()=>{downloadFile=original;}}; },
-  recordCanvasVideo, drawCaptions, waitForMedia
+  captureExport: (acceptClipping = true) => { const original = downloadFile; let result; const observer = new MutationObserver(() => { if (acceptClipping && document.getElementById('exportReview').open) document.getElementById('exportAsIs').click(); }); observer.observe(document.getElementById('exportReview'), {attributes:true,attributeFilter:['open']}); downloadFile = (blob,name,type) => { if(type==='video/mp4')result={blob,name}; else original(blob,name,type); }; return {get:()=>result,restore:()=>{observer.disconnect();downloadFile=original;}}; },
+  recordCanvasVideo, drawCaptions, waitForMedia, editingLayouts
 };
 '''
 
@@ -700,6 +700,7 @@ def main():
         ''')
         request('POST',f'/session/{session}/goog/cdp/execute',{'cmd':'Emulation.clearDeviceMetricsOverride','params':{}})
         test('LS-18 export locks source changes and cancels during converter loading', '''
+          qa.reset([{text:'Safe caption',start:0,end:1}],{style:{size:20,y:50}});
           const originalName=qa.state().savedMediaName;
           const restore=qa.deferConverter();const button=document.getElementById('exportVideo');
           const job=button.onclick({preventDefault(){},stopPropagation(){}});
@@ -739,6 +740,52 @@ def main():
         ''')
         screenshot=request('GET', f'/session/{session}/screenshot');(ARTIFACTS/'report55-short-desktop.png').write_bytes(base64.b64decode(screenshot))
         request('POST',f'/session/{session}/goog/cdp/execute',{'cmd':'Emulation.clearDeviceMetricsOverride','params':{}})
+        test('910-LS20 background does not change wrapping and grapheme clusters stay whole', '''
+          const {captionLayouts}=await import('/caption-layout.js'),ctx=document.createElement('canvas').getContext('2d');await qa.waitForFonts();
+          const style={...qa.state().style,font:'webstart',weight:800,italic:false,size:36,width:40};
+          for(const [width,height] of [[790,444],[790,1404]]){
+            const cue={id:'phrase',text:'Բարև · TEST 123',start:0,end:2,x:50,y:50};
+            const off=captionLayouts(ctx,[cue],{...style,box:false},width,height)[0],on=captionLayouts(ctx,[cue],{...style,box:true},width,height)[0];
+            assert(off.lines.length===1&&off.lines.join('|')===on.lines.join('|')&&on.padX===0&&on.boxWidth===width*.4&&on.size===36,'background changed wrapping or outer width');
+          }
+          const cluster='ա\u0301',emoji='👩‍👩‍👧‍👦',cue={id:'unicode',text:cluster+cluster+emoji,width:1,start:0,end:2};
+          const a=captionLayouts(ctx,[cue],style,790,444)[0];assert(a.glyphOverflow&&a.tooTall===false&&a.lines.join('|')===[cluster,cluster,emoji].join('|'),'grapheme cluster split or wrong narrow-width warning');
+          const tall=captionLayouts(ctx,[{...cue,text:cluster.repeat(80)}],style,790,444)[0];assert(tall.tooTall&&tall.glyphOverflow&&tall.requiredWidth>1&&tall.size===36,'overflow reasons not distinct');
+        ''')
+        test('910 global width inheritance, property isolation, add/undo, Save/Open and recovery', '''
+          const video=document.getElementById('video');video.pause();video.currentTime=.1;await qa.waitForMedia(video,'seeked',()=>!video.seeking);
+          qa.reset([{text:'A',start:0,end:1,width:30,size:30,x:50,y:50,font:'kelvinch'},{text:'B',start:0,end:1,width:65,size:43,x:50,y:50,italic:true}],{manualDraft:[{text:'Draft',start:0,end:1,width:25}],style:{font:'webstart',width:80}});
+          const before=qa.state();qa.setActiveTab('style');const input=document.getElementById('styleWidth');input.value=100;input.dispatchEvent(new Event('input',{bubbles:true}));input.dispatchEvent(new Event('change',{bubbles:true}));
+          const after=qa.state();assert(after.style.width===100&&after.blocks.every(b=>b.width===undefined)&&after.manualDraft[0].width===undefined,'global width did not replace local/draft widths');
+          for(let i=0;i<2;i++){const strip=b=>{const copy={...b};delete copy.width;return JSON.stringify(copy);};assert(strip(before.blocks[i])===strip(after.blocks[i]),'global width changed unrelated property');}
+          assert(qa.editingLayouts().every(l=>Math.abs(l.boxWidth-qa.getMediaBounds().width)<.01&&l.size===(l.cue.size??qa.state().style.size)),'inherited global width geometry or size wrong');
+          document.getElementById('addBlock').click();assert(qa.state().blocks.length===3&&qa.state().blocks[2].width===undefined&&qa.editingLayouts().every(l=>Math.abs(l.boxWidth-qa.getMediaBounds().width)<.01),'new line did not inherit global width');
+          qa.undo();qa.undo();assert(qa.state().style.width===80&&qa.state().blocks[0].width===30&&qa.state().blocks[1].width===65&&qa.state().manualDraft[0].width===25,'one-action width undo lost local values');qa.redo();
+          qa.setActiveTab('selected');qa.selectBlock(1,false);const local=document.getElementById('editWidth');local.value=42;local.dispatchEvent(new Event('input',{bubbles:true}));assert(qa.state().blocks[1].width===42&&qa.state().style.width===100,'later local width changed global');
+          const saved=qa.state();await document.getElementById('projectFile').onchange({target:{files:[{text:async()=>JSON.stringify(saved)}],value:''}});assert(qa.state().style.width===100&&qa.state().blocks[1].width===42,'project width round trip failed');
+          const storeKey='qa.width.'+crypto.randomUUID(),{SessionStore}=await import('/session-store.js'),store=new SessionStore(storeKey);store.preserve(JSON.stringify(saved));assert(store.recoveries()[0].data.style.width===100&&store.recoveries()[0].data.blocks[1].width===42,'recovery lost widths');for(const copy of store.recoveries())localStorage.removeItem(copy.key);localStorage.removeItem(storeKey);
+          await document.getElementById('projectFile').onchange({target:{files:[{text:async()=>JSON.stringify({blocks:before.blocks,style:{font:'webstart',size:36}})}],value:''}});assert(qa.state().style.width===80&&qa.state().blocks[0].width===30&&qa.state().blocks[1].width===65,'legacy width migration changed appearance');
+        ''')
+        test('910-LS21/22 Fit and Widen are local, undoable and identify unfixable overflow', '''
+          const text=['Բարև, ո՞նց ես։','Ե՛կ երգենք','միասին այս','երկար տողը ·','High quality','video test'].join(String.fromCharCode(10));
+          qa.reset([{text,start:0,end:1,width:100},{text:'Untouched',start:0,end:1,width:55,x:35,y:40,lane:2}],{style:{font:'webstart',size:36,y:86,box:true}});qa.setActiveTab('selected');qa.selectBlock(0,false);await qa.waitForFonts();
+          const before=qa.state(),layout=qa.editingLayouts([before.blocks[0]])[0];assert(layout.offFrame&&!layout.tooTall,'fixture does not reproduce default clipping');
+          assert(document.getElementById('captionOverflowInfo').textContent.includes('Line 1')&&!document.getElementById('fitCaption').disabled,'missing identified fit action');document.getElementById('fitCaption').click();
+          const after=qa.state();assert(!qa.editingLayouts([after.blocks[0]])[0].overflow&&after.style.y===86&&after.blocks[0].size===undefined&&JSON.stringify(after.blocks[1])===JSON.stringify(before.blocks[1]),'fit resized text, moved other cue or changed global');
+          qa.undo();assert(qa.state().blocks[0].y===undefined,'fit undo lost inheritance');qa.redo();
+          const input=document.getElementById('editWidth');input.value=1;input.dispatchEvent(new Event('input',{bubbles:true}));assert(document.getElementById('captionOverflowInfo').textContent.includes('whole character')&&document.getElementById('captionOverflowInfo').textContent.includes('taller than')&&document.getElementById('fitCaption').disabled,'narrow and position warnings conflated');
+          document.getElementById('widenCaption').click();assert(!qa.editingLayouts([qa.state().blocks[0]])[0].glyphOverflow&&qa.state().blocks[0].size===undefined,'widen did not fit one grapheme at the saved size');
+          qa.undo();assert(qa.state().blocks[0].width===1,'widen is not undoable');
+        ''')
+        test('910 export clipping summary appears before rendering and returns to the chosen line', '''
+          qa.reset([{text:'Off frame',start:0,end:1,width:100,x:90,y:95},{text:'Narrow',start:0,end:1,width:1}],{style:{font:'webstart',size:36}});
+          const job=document.getElementById('exportVideo').onclick({preventDefault(){},stopPropagation(){}});for(let i=0;i<100&&!document.getElementById('exportReview').open;i++)await new Promise(r=>setTimeout(r,20));
+          assert(document.getElementById('exportReview').open&&document.getElementById('exportClippingList').children.length===2,'missing complete clipping summary');
+          assert(document.getElementById('exportClippingList').textContent.includes('Line 1')&&document.getElementById('exportClippingList').textContent.includes('whole character'),'summary lacks per-caption reasons');
+          document.querySelector('#exportClippingList li:nth-child(2) button').click();await job;
+          assert(!document.getElementById('exportReview').open&&!document.getElementById('exportVideo').disabled&&qa.state().selected===1&&document.getElementById('tab-selected').getAttribute('aria-selected')==='true','review did not unlock and select clipped line');
+          const second=document.getElementById('exportVideo').onclick({preventDefault(){},stopPropagation(){}});for(let i=0;i<100&&!document.getElementById('exportReview').open;i++)await new Promise(r=>setTimeout(r,20));document.getElementById('cancelExportReview').click();await second;assert(!document.body.classList.contains('exporting'),'cancel review left export locked');
+        ''')
         test('55-LS16 literal box widths, fixed sizes, overflow and scaled geometry', '''
           const {captionLayouts}=await import('/caption-layout.js'),ctx=document.createElement('canvas').getContext('2d');
           for(const [width,height] of [[790,790*9/16],[318,318*16/9]])for(const box of [false,true])for(const text of ['Hi','Բարև English long caption '.repeat(15)])for(const percent of [1,5,20,100]){
@@ -861,6 +908,38 @@ def main():
                 }
               }
               await enc.deleteFile('width-source.webm');await enc.deleteFile('width-source.mp4');
+            ''')
+            test('910 portrait Fit retains every row and Global Width reaches MP4 image edges', '''
+              const enc=await qa.loadFFmpeg(),video=document.getElementById('video');document.getElementById('exportFps').value='30';
+              await enc.writeFile('fit-source.webm',new Uint8Array(await window.qaFixture.arrayBuffer()));
+              for(const [width,height] of [[640,360],[360,640]]){
+                assert(await enc.exec(['-y','-i','fit-source.webm','-vf','scale='+width+':'+height+',setsar=1','-t','0.8','-an','-c:v','libx264','-preset','ultrafast','fit-source.mp4'])===0,'fit fixture failed');
+                qa.loadMedia(new File([await enc.readFile('fit-source.mp4')],'fit-source.mp4',{type:'video/mp4'}));await qa.waitForMedia(video,'loadeddata',()=>video.readyState>=2);
+                qa.reset([{text:'Բարև · TEST 123',start:0,end:.8,width:40}],{style:{font:'webstart',weight:800,italic:false,size:36,y:50}});await qa.waitForFonts();qa.renderPreview();
+                const plain=document.querySelector('.subtitle-overlay').textContent;qa.setActiveTab('style');document.getElementById('styleBox').checked=true;document.getElementById('styleBox').dispatchEvent(new Event('change',{bubbles:true}));
+                assert(document.querySelector('.subtitle-overlay').textContent===plain,'background changed actual '+width+' preview wrapping');
+                const text='Բարև, ո՞նց ես։ Ե՛կ երգենք միասին այս երկար տողը · High quality video test';
+                qa.reset([{text,start:0,end:.4,width:30},{text:'Second line',start:0,end:.8,width:65,size:43,font:'kelvinch',x:50,y:30}],{style:{font:'webstart',weight:800,size:36,y:86,box:true,boxColor:'#ff0000',boxOpacity:1}});
+                qa.setActiveTab('style');const input=document.getElementById('styleWidth');input.value=100;input.dispatchEvent(new Event('input',{bubbles:true}));input.dispatchEvent(new Event('change',{bubbles:true}));await qa.waitForFonts();
+                qa.setActiveTab('selected');qa.selectBlock(0,false);const before=qa.state(),initial=qa.editingLayouts([before.blocks[0]])[0];
+                if(height>width)assert(initial.offFrame&&!initial.tooTall&&initial.lines.length>=4,'portrait default did not reproduce clipping');
+                if(initial.offFrame)document.getElementById('fitCaption').click();
+                const state=qa.state(),fitted=qa.editingLayouts([state.blocks[0]])[0];assert(!fitted.overflow&&state.style.y===86&&state.blocks[0].size===undefined&&JSON.stringify(state.blocks[1])===JSON.stringify(before.blocks[1]),'fit changed unrelated values or did not fit');
+                assert(qa.editingLayouts().every(l=>Math.abs(l.boxWidth-qa.getMediaBounds().width)<.01),'global width not inherited');
+                const captured=qa.captureExport();await document.getElementById('exportVideo').onclick({preventDefault(){},stopPropagation(){}});const result=captured.get();captured.restore();assert(result,'fitted export failed');
+                await fetch('/fit-'+width+'-export.mp4',{method:'POST',body:result.blob});const output=document.createElement('video');output.muted=true;output.src=URL.createObjectURL(result.blob);await qa.waitForMedia(output,'loadeddata',()=>output.readyState>=2);
+                const canvas=document.createElement('canvas');canvas.width=width;canvas.height=height;const ctx=canvas.getContext('2d'),{captionLayouts}=await import('/caption-layout.js');
+                for(const [time,index] of [[.1,0],[.6,1]]){
+                  output.currentTime=time;await qa.waitForMedia(output,'seeked',()=>!output.seeking);ctx.drawImage(output,0,0);
+                  const l=captionLayouts(ctx,[state.blocks[index]],state.style,width,height,height/qa.captionReferenceHeight())[0];assert(!l.overflow,'export geometry clipped');
+                  for(let row=0;row<l.lines.length;row++){
+                    const y=Math.max(0,Math.floor(l.y-(l.boxHeight-2*l.padY)/2+row*l.size*1.2)),h=Math.min(height-y,Math.ceil(l.size*1.2));const pixels=ctx.getImageData(0,y,width,h).data;let white=0;for(let p=0;p<pixels.length;p+=4)if(pixels[p]>180&&pixels[p+1]>180&&pixels[p+2]>180)white++;assert(white>3,'MP4 lost row '+(row+1)+' '+l.lines[row]+' in '+width+' picture');
+                  }
+                  const pixels=ctx.getImageData(0,Math.floor(l.y),width,1).data;for(const x of [0,1,width-2,width-1]){const p=x*4;assert(pixels[p]>150&&pixels[p+1]<110&&pixels[p+2]<110,'global MP4 width misses image edge '+x);}
+                }
+                URL.revokeObjectURL(output.src);
+              }
+              await enc.deleteFile('fit-source.webm');await enc.deleteFile('fit-source.mp4');
             ''')
             test('QAV2-01/02 MP4 tails, silent/long audio and odd portrait dimensions', '''
               const encoder=await qa.loadFFmpeg();document.getElementById('exportFps').value='30';

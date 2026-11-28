@@ -38,7 +38,7 @@ let inlineCaptionHeight = 0, fullscreenTransition = false, lastAudibleVolume = 1
 let projectRevision = 0, aiBusy = false, exportController = null, linePlaybackEnd = null;
 let savedMediaName = ""; // file name from a restored session or project, shown as a reminder
 let manualDraft = [], manualSelected = -1;
-const style = { x: 50, y: 86, font: "webstart", weight: 800, italic: false, size: 36, color: "#ffffff", outline: "#000000", outlineWidth: 0, box: false, boxColor: "#000000", boxOpacity: 0.35 };
+const style = { x: 50, y: 86, font: "webstart", weight: 800, italic: false, size: 36, width: 80, color: "#ffffff", outline: "#000000", outlineWidth: 0, box: false, boxColor: "#000000", boxOpacity: 0.35 };
 const DEFAULT_STYLE = Object.freeze({ ...style });
 
 const $ = id => document.getElementById(id);
@@ -595,6 +595,7 @@ function updateStyleFeedback() {
   $("positionScopeNotice").classList.toggle("hidden", !customPosition);
   if ($("positionScope")) $("positionScope").textContent = customPosition ? "Custom" : "Inherited";
   if ($("fontScope")) $("fontScope").textContent = b && ["font", "weight", "italic"].some(key => b[key] !== undefined) ? "Custom" : "Inherited";
+  if ($("widthScope")) $("widthScope").textContent = b?.width !== undefined ? "Custom" : "Inherited";
   if ($("sizeScope")) $("sizeScope").textContent = b?.size !== undefined ? "Custom" : "Inherited";
   if ($("cuePositionReadout") && b) { const pos = positionOf(b, style); $("cuePositionReadout").textContent = `X ${pos.x.toFixed(1)}% · Y ${pos.y.toFixed(1)}%`; }
   if ($("resetCuePosition")) $("resetCuePosition").disabled = Boolean(exportController) || !customPosition;
@@ -602,7 +603,15 @@ function updateStyleFeedback() {
   if ($("resetCueFont")) $("resetCueFont").disabled = Boolean(exportController) || !b || !["font", "weight", "italic"].some(key => b[key] !== undefined);
   if ($("selectedFitInfo") && b) {
     const rendered = renderedCaptionSizes.get(b.id), saved = b.size ?? style.size;
-    $("selectedFitInfo").textContent = `Saved size ${saved} px${rendered === undefined ? " · no active caption at this time" : ""}.` + (overflowingCaptions.has(b.id) ? " Text is clipped. Increase width, reduce size, move inward or shorten the caption." : "");
+    $("selectedFitInfo").textContent = `Saved size ${saved} px${rendered === undefined ? " · no active caption at this time" : ""}.`;
+    const layout = editingLayouts([b])[0];
+    $("captionOverflowInfo").textContent = layout.overflow ? `Line ${selected + 1}: ${clippingReason(layout)}` : "";
+    $("selectedOverflowActions").classList.toggle("hidden", !layout.overflow);
+    $("fitCaption").disabled = Boolean(exportController) || !layout.offFrame || layout.glyphOverflow || layout.tooTall;
+    $("widenCaption").classList.toggle("hidden", !layout.glyphOverflow || layout.requiredWidth > 100);
+    $("widenCaption").textContent = `Widen to ${layout.requiredWidth}%`;
+    $("widenCaption").disabled = Boolean(exportController);
+
   }
   $("fontAvailabilityHint").textContent = FONT_NOTES[style.font] || "";
   const overrides = blocks.filter(cue => cue.font !== undefined).length;
@@ -611,6 +620,46 @@ function updateStyleFeedback() {
   $("armenianFontSampleList").querySelectorAll("[data-font]").forEach(button => button.setAttribute("aria-pressed", String(button.dataset.font === style.font)));
   const swatch = $("styleSwatch");
   Object.assign(swatch.style, { font: fontSpec({}, style, Math.min(32, style.size)), color: style.color, webkitTextStroke: `${Math.min(2, style.outlineWidth)}px ${style.outline}`, paintOrder: "stroke fill" });
+}
+
+function editingLayouts(cues = blocks) {
+  const bounds = getMediaBounds();
+  return captionLayouts(measureContext, cues, style, bounds.width, bounds.height, bounds.height / captionReferenceHeight(bounds));
+}
+
+function clippingReason(layout) {
+  const reasons = [];
+  if (layout.glyphOverflow) reasons.push(layout.requiredWidth <= 100
+    ? `Box is too narrow for a whole character at this font size. Widen to at least ${layout.requiredWidth}%.`
+    : "A whole character is wider than the picture. Reduce font size.");
+  if (layout.tooTall) reasons.push("Text is taller than the frame. Increase width, reduce font size or shorten the text; moving alone cannot fit it.");
+  else if (layout.offFrame) reasons.push(layout.glyphOverflow
+    ? "The caption also extends beyond the picture. Widen the box before fitting its position."
+    : "Text extends beyond the picture. Fit inside frame moves only this caption, without resizing.");
+  return reasons.join(" ");
+}
+
+function fitCaption(cue) {
+  if (exportController || !cue) return;
+  const layout = editingLayouts([cue])[0];
+  if (layout.glyphOverflow || layout.tooTall) return status(clippingReason(layout));
+  if (!layout.offFrame) return;
+  const bounds = getMediaBounds(), position = positionOf(cue, style);
+  const x = Math.max(5, Math.min(95, Math.max(layout.boxWidth / 2, Math.min(bounds.width - layout.boxWidth / 2, layout.x)) / bounds.width * 100));
+  const y = Math.max(5, Math.min(95, Math.max(layout.boxHeight / 2, Math.min(bounds.height - layout.boxHeight / 2, layout.y)) / bounds.height * 100));
+  pushUndo();
+  if (Math.abs(x - position.x) > 1e-7) cue.x = x;
+  if (Math.abs(y - position.y) > 1e-7) cue.y = y;
+  renderAll();
+  status(`Line ${blocks.indexOf(cue) + 1} fitted inside the frame. Font size and other captions are unchanged. Undo restores its position.`);
+}
+
+function widenCaption(cue) {
+  if (exportController || !cue) return;
+  const layout = editingLayouts([cue])[0];
+  if (!layout.glyphOverflow || layout.requiredWidth > 100) return;
+  pushUndo(); cue.width = layout.requiredWidth;
+  renderAll();
 }
 
 function updateGlobalHandle() {
@@ -654,6 +703,10 @@ function renderPreview() {
   overflowingCaptions.clear(); layouts.filter(layout => layout.overflow).forEach(layout => overflowingCaptions.add(layout.cue.id));
   updateStyleFeedback();
   $("layoutNotice").classList.toggle("hidden", !overflowingCaptions.size);
+  if (overflowingCaptions.size) {
+    const indices = layouts.filter(layout => layout.overflow).map(layout => blocks.indexOf(layout.cue) + 1);
+    $("layoutNotice").textContent = `Clipped lines: ${indices.slice(0, 6).join(", ")}${indices.length > 6 ? ` (+${indices.length - 6} more)` : ""}. Select a line to fit or widen it. Export includes a clipping review.`;
+  }
   for (const layout of layouts) {
     const node = document.createElement("div"), b = layout.cue;
     node.className = "subtitle-overlay" + (blocks[selected] === b ? " selected" : "");
@@ -1048,22 +1101,26 @@ function renderInspector() {
       <label style="margin-top:12px"><span>Font <span id="fontScope" class="scope-badge"></span></span><select id="cueFont"><option value="">Use global</option>${fontOptions()}</select></label>
       <div class="editor-row"><label>Weight<select id="cueWeight"><option value="">Use global</option><option value="400">Regular</option><option value="600">Semibold</option><option value="800">Extra bold</option></select></label><label>Slant<select id="cueItalic"><option value="">Use global</option><option value="false">Upright</option><option value="true">Italic</option></select></label></div>
       <div class="section-actions"><button type="button" class="ghost compact" id="resetCueFont">Use global font style</button></div>
-      <div class="editor-row"><label><span>Size (12–160 px) <span id="sizeScope" class="scope-badge"></span></span><input id="editSize" type="number" min="12" max="160" value="${b.size ?? style.size}"></label><label>Box width (%)<input id="editWidth" type="number" min="1" max="100" value="${b.width ?? 80}"></label></div>
+      <div class="editor-row"><label><span>Size (12–160 px) <span id="sizeScope" class="scope-badge"></span></span><input id="editSize" type="number" min="12" max="160" value="${b.size ?? style.size}"></label><label><span>Box width (%) <span id="widthScope" class="scope-badge"></span></span><input id="editWidth" type="number" min="1" max="100" value="${b.width ?? style.width}"></label></div>
       <div id="selectedFitInfo" class="hint"></div>
+      <div id="captionOverflowInfo" class="hint" role="status"></div>
+      <div id="selectedOverflowActions" class="section-actions hidden"><button type="button" class="ghost compact" id="fitCaption">Fit inside frame</button><button type="button" class="ghost compact" id="widenCaption">Widen box</button><span class="hint">Or keep this placement and choose Export as-is in the clipping review.</span></div>
       <div class="section-actions"><button type="button" class="ghost compact" id="resetCueSize">Use global size</button></div>
-      <details class="editor-help"><summary>Style help</summary><p>Inherited values follow Global style. Dragging this caption or choosing local settings creates an override for this line. Reset position, font or size independently. Box width is 1–100% of the picture, including padding. Wrapping increases height without changing font size. Content outside the box or picture is clipped; increase width, reduce size, move inward or shorten the text. Captions at the same point overlap, with later cues in front.</p></details>
+      <details class="editor-help"><summary>Style help</summary><p>Inherited values follow Global style. Dragging this caption or choosing local settings creates an override for this line. Reset position, font or size independently. Box width is 1–100% of the picture, with no horizontal padding. Global width changes every line; Selected line width overrides this line only. Wrapping increases height without changing font size. Content outside the box or picture is clipped; increase width, reduce size, move inward or shorten the text. Captions at the same point overlap, with later cues in front.</p></details>
     </section>
     <div class="editor-footer"><button type="button" class="ghost compact" id="useGlobal">Reset position &amp; font</button><button type="button" class="danger compact" id="deleteSelected">Delete line</button></div>`;
-  $("editText").oninput = e => { b.text = e.target.value; renderPreview(); renderBlocks(); renderTimeline(); };
+  $("editText").oninput = e => { b.text = e.target.value; renderPreview(); updateStyleFeedback(); renderBlocks(); renderTimeline(); };
   bindBoundedNumber($("editSize"), { min: 12, max: 160, get: () => b.size ?? style.size, apply: value => { b.size = value; renderPreview(); updateStyleFeedback(); } });
-  bindBoundedNumber($("editWidth"), { min: 1, max: 100, get: () => b.width ?? 80, apply: value => { b.width = value; renderPreview(); } });
+  $("fitCaption").onclick = () => fitCaption(b);
+  $("widenCaption").onclick = () => widenCaption(b);
+  bindBoundedNumber($("editWidth"), { min: 1, max: 100, get: () => b.width ?? style.width, apply: value => { b.width = value; renderPreview(); updateStyleFeedback(); } });
   bindTimeField($("editStart"), b, "start");
   bindTimeField($("editEnd"), b, "end");
   $("setStart").onclick = () => { pushUndo(); editCueTiming(b, { start: video.currentTime }, null, true); };
   $("setEnd").onclick = () => { pushUndo(); editCueTiming(b, { end: video.currentTime }, null, true); };
   if (b.unsure) $("markRight").onclick = () => { pushUndo(); delete b.unsure; renderAll(); };
-  $("posX").oninput = e => { b.x = +e.target.value; renderPreview(); };
-  $("posY").oninput = e => { b.y = +e.target.value; renderPreview(); };
+  $("posX").oninput = e => { b.x = +e.target.value; renderPreview(); updateStyleFeedback(); };
+  $("posY").oninput = e => { b.y = +e.target.value; renderPreview(); updateStyleFeedback(); };
   $("cueWeight").value = b.weight ?? "";
   $("cueItalic").value = b.italic === undefined ? "" : String(b.italic);
   $("cueWeight").onchange = e => { pushUndo(); if (e.target.value) b.weight = Number(e.target.value); else delete b.weight; refreshFonts(); };
@@ -1818,7 +1875,7 @@ let exportControlStates = [];
 function setExportLocked(locked) {
   if (locked) {
     exportControlStates = [...document.querySelectorAll("button, input, textarea, select")]
-      .filter(el => el.id !== "cancelExport").map(el => [el, el.disabled]);
+      .filter(el => el.id !== "cancelExport" && !el.closest("#exportReview")).map(el => [el, el.disabled]);
     exportControlStates.forEach(([el]) => { el.disabled = true; });
     video.controls = false;
     document.body.classList.add("exporting");
@@ -1860,7 +1917,7 @@ $("armenianFontSamples").addEventListener("toggle", () => {
   }
 });
 $("styleFont").innerHTML = fontOptions();
-const STYLE_LIMITS = { weight: [400, 800], x: [5, 95], y: [5, 95], size: [12, 120], outlineWidth: [0, 12], boxOpacity: [0, 1] };
+const STYLE_LIMITS = { width: [1, 100], weight: [400, 800], x: [5, 95], y: [5, 95], size: [12, 120], outlineWidth: [0, 12], boxOpacity: [0, 1] };
 
 // Every field change is one Undo step: the state before the first change of a field is saved, and
 // the step ends when the field is left or its change is complete (for example a color is chosen).
@@ -1887,7 +1944,7 @@ function applyGlobalStyle(changes) {
   for (const cue of [...blocks, ...manualDraft]) for (const key of Object.keys(changes)) delete cue[key];
 }
 
-[["styleSize", "size"], ["styleOutlineWidth", "outlineWidth"], ["styleXNumber", "x"], ["styleYNumber", "y"]].forEach(([id, key]) => {
+[["styleWidth", "width"], ["styleSize", "size"], ["styleOutlineWidth", "outlineWidth"], ["styleXNumber", "x"], ["styleYNumber", "y"]].forEach(([id, key]) => {
   const input = $(id), [min, max] = STYLE_LIMITS[key];
   bindBoundedNumber(input, { min, max, get: () => style[key], apply: value => setStyle({ [key]: value }, input), digits: ["x", "y"].includes(key) ? 1 : 0 });
   input.addEventListener("wheel", () => { if (document.activeElement === input) input.blur(); }, { passive: true });
@@ -1937,6 +1994,7 @@ function syncStyleInputs() {
   $("styleWeight").value = style.weight;
   $("styleItalic").checked = style.italic;
   $("styleSize").value = style.size;
+  $("styleWidth").value = style.width;
   $("styleColor").value = style.color;
   $("styleOutline").value = style.outline;
   $("styleOutlineWidth").value = style.outlineWidth;
@@ -2130,6 +2188,35 @@ function updateExportDetails() {
 $("exportFps").onchange = updateExportDetails;
 video.addEventListener("loadedmetadata", updateExportDetails);
 
+function reviewClipping(signal) {
+  const clipped = editingLayouts().filter(layout => layout.overflow && layout.cue.start < video.duration && layout.cue.end > 0)
+    .sort((a, b) => blocks.indexOf(a.cue) - blocks.indexOf(b.cue));
+  if (!clipped.length) return Promise.resolve(true);
+  const dialog = $("exportReview"), list = $("exportClippingList");
+  $("exportClippingSummary").textContent = `${clipped.length} caption${clipped.length === 1 ? " is" : "s are"} clipped. Review a line to fit or widen it, or export with the current placement.`;
+  list.replaceChildren();
+  return new Promise(resolve => {
+    const finish = result => {
+      signal.removeEventListener("abort", abort);
+      dialog.oncancel = null; dialog.onclose = null;
+      dialog.close(); resolve(result);
+    };
+    const abort = () => finish(false);
+    for (const layout of clipped) {
+      const index = blocks.indexOf(layout.cue), row = document.createElement("li");
+      const text = document.createElement("p"); text.textContent = `Line ${index + 1} · ${shorten(layout.cue.text, 65)} — ${clippingReason(layout)}`;
+      const edit = document.createElement("button"); edit.type = "button"; edit.className = "ghost compact"; edit.textContent = `Edit line ${index + 1}`; edit.onclick = () => finish(index);
+      row.append(text, edit); list.append(row);
+    }
+    $("exportAsIs").onclick = () => finish(true);
+    $("cancelExportReview").onclick = () => finish(false);
+    dialog.oncancel = event => { event.preventDefault(); finish(false); };
+    dialog.onclose = () => finish(false);
+    signal.addEventListener("abort", abort, { once: true });
+    dialog.showModal(); $("cancelExportReview").focus();
+  });
+}
+
 $("exportVideo").onclick = async event => {
   event.preventDefault();
   event.stopPropagation();
@@ -2144,11 +2231,18 @@ $("exportVideo").onclick = async event => {
   setExportLocked(true);
   exportBtn.disabled = true;
   const wasMuted = video.muted;
-  let exportEncoder = null;
+  let exportEncoder = null, reviewIndex = null;
   try {
     await waitForMedia(video, "loadedmetadata", () => video.readyState >= 1, signal);
     await withAbort(waitForFonts(), signal);
     signal.throwIfAborted();
+    const review = await reviewClipping(signal);
+    signal.throwIfAborted();
+    if (review !== true) {
+      if (typeof review === "number") reviewIndex = review;
+      status("Export not started. Adjust the clipped caption, or choose Export as-is to keep its placement.", 0);
+      return;
+    }
     // A song without video becomes a 1920×1080 video with the lyrics on black.
     const vw = Math.ceil((video.videoWidth || AUDIO_EXPORT_WIDTH) / 2) * 2;
     const vh = Math.ceil((video.videoHeight || AUDIO_EXPORT_HEIGHT) / 2) * 2;
@@ -2220,6 +2314,11 @@ $("exportVideo").onclick = async event => {
     exportController = null;
     setExportLocked(false);
     exportBtn.disabled = false;
+    if (reviewIndex !== null) {
+      setActiveTab("selected"); selectBlock(reviewIndex, true);
+      const action = !$("fitCaption").disabled ? $("fitCaption") : !$("widenCaption").classList.contains("hidden") ? $("widenCaption") : $("editWidth");
+      action.focus();
+    }
   }
 };
 

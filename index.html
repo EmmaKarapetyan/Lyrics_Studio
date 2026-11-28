@@ -175,7 +175,8 @@
                 <div class="section-actions"><button type="button" class="ghost compact" id="applyFontAll">Apply font to all</button></div><div id="fontOverrideNotice" class="hint hidden"></div>
                 <div class="editor-row"><label>Global weight<select id="styleWeight"><option value="400">Regular</option><option value="600">Semibold</option><option value="800" selected>Extra bold</option></select></label><label class="style-check"><input id="styleItalic" type="checkbox"> Italic</label></div>
                 <div class="section-actions"><button type="button" class="ghost compact" id="applyWeightAll">Apply weight to all</button></div>
-                <div class="editor-row"><label>Global size (12–120 px)<input id="styleSize" type="number" inputmode="numeric" min="12" max="120" step="1" value="36"></label><label>Text color<input id="styleColor" type="color" value="#ffffff"></label></div>
+                <div class="editor-row global-layout-row"><label>Global size (12–120 px)<input id="styleSize" type="number" inputmode="numeric" min="12" max="120" step="1" value="36"></label><label>Box width (%)<input id="styleWidth" type="number" inputmode="numeric" min="1" max="100" step="1" value="80"></label></div>
+                <label>Text color<input id="styleColor" type="color" value="#ffffff"></label>
                 <div class="section-actions"><button type="button" class="ghost compact" id="applySizeAll">Apply size to all</button></div>
                 <details class="editor-help"><summary>Style help</summary><div id="fontAvailabilityHint" class="hint"></div><p>Changing any Global Style setting applies that property to every existing line and sets it for new lines. Other local properties stay in place. Selected Line edits are local until the same property is changed globally again. Undo restores the global value and replaced local values.</p><p>Armenian fonts have their own letterforms. Latin fonts share an Armenian fallback; saved projects keep their original font choices.</p></details>
                 <details class="editor-help" id="armenianFontSamples"><summary>Compare Armenian fonts</summary><div class="hint">Samples use regular weight.</div><div id="armenianFontSampleList" class="font-sample-list"></div></details>
@@ -227,6 +228,11 @@
     document.body.appendChild(warning);
   }
 </script>
+<dialog id="exportReview" aria-labelledby="exportReviewHeading" aria-describedby="exportClippingSummary">
+  <h2 id="exportReviewHeading">Review clipped captions</h2><p id="exportClippingSummary"></p>
+  <ol id="exportClippingList"></ol>
+  <div class="row"><button type="button" class="primary" id="cancelExportReview">Back to editor</button><button type="button" class="ghost" id="exportAsIs">Export as-is</button></div>
+</dialog>
 <script type="module" src="app.js"></script>
 </body>
 </html>

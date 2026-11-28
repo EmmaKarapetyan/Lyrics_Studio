@@ -1448,3 +1448,13 @@ body.tapping .float-undo {
 .export-settings { display: grid; grid-template-columns: auto auto; align-items: center; gap: 3px 6px; font-size: 11px; }
 .export-settings select { width: auto; min-height: 30px; padding: 4px; }
 .export-settings output { grid-column: 1 / -1; color: var(--muted); font-size: 10px; }
+
+#exportReview { width: min(620px,calc(100vw - 32px)); max-height: 80vh; overflow: auto; padding: 20px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); color: #f4f5f7; }
+#exportReview::backdrop { background: #000a; }
+#exportReview button:focus-visible { outline: 2px solid #ffdc87; outline-offset: 2px; }
+#exportReview h2 { margin: 0 0 12px; font-size: 18px; }
+#exportReview p { line-height: 1.5; font-size: 13px; }
+#exportClippingList { padding: 0; list-style: none; max-height: 45vh; overflow: auto; }
+#exportClippingList li { padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+#captionOverflowInfo:not(:empty) { color: #e9c480; margin-top: 6px; }
+@media (max-width:420px) { #stylePanel .global-layout-row { grid-template-columns: minmax(0,1fr); } }
