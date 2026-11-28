@@ -1463,7 +1463,7 @@ body.tapping .float-undo {
 .field-action { display: grid; gap: 4px; min-width: 0; margin-bottom: 8px; }
 .field-action > label { min-width: 0; margin-bottom: 0 !important; }
 .field-action-controls { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; gap: 4px 6px; min-width: 0; }
-.field-action-controls > :is(input,select) { grid-column: 1; grid-row: 1; width: 100% !important; min-width: 0; }
+.field-action-controls > :is(input,select) { grid-column: 1; grid-row: 1; width: 100% !important; min-width: 0; margin: 0; }
 .field-action-controls > button.compact { grid-column: 2; grid-row: 1; box-sizing: border-box; height: 28px; min-height: 28px; margin: 0; padding: 4px 7px; border: 1px solid #405d87; border-radius: 5px; background: #2b3e5d; color: #d9e5f8; font: 600 10px/1.2 system-ui,sans-serif; white-space: nowrap; }
 .field-action-controls > .field-error { grid-column: 1 / -1; grid-row: 2; }
 .field-action-controls > button:hover:not(:disabled) { background: #354e73; border-color: #6082b1; }
