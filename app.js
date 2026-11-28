@@ -1166,10 +1166,10 @@ function renderInspector() {
   $("posY").oninput = e => { b.y = +e.target.value; renderPreview(); updateStyleFeedback(); };
   $("cueWeight").value = b.weight ?? style.weight;
   $("cueItalic").value = String(b.italic ?? style.italic);
-  $("cueWeight").onchange = e => { pushUndo(); if (e.target.value) b.weight = Number(e.target.value); else delete b.weight; refreshFonts(); };
-  $("cueItalic").onchange = e => { pushUndo(); if (e.target.value) b.italic = e.target.value === "true"; else delete b.italic; refreshFonts(); };
+  $("cueWeight").onchange = e => { pushUndo(); if (e.target.value) b.weight = Number(e.target.value); else delete b.weight; updateStyleFeedback(); refreshFonts(); };
+  $("cueItalic").onchange = e => { pushUndo(); if (e.target.value) b.italic = e.target.value === "true"; else delete b.italic; updateStyleFeedback(); refreshFonts(); };
   $("cueFont").value = b.font ?? style.font;
-  $("cueFont").onchange = e => { pushUndo(); if (e.target.value) b.font = e.target.value; else delete b.font; refreshFonts(); };
+  $("cueFont").onchange = e => { pushUndo(); if (e.target.value) b.font = e.target.value; else delete b.font; updateStyleFeedback(); refreshFonts(); };
   $("useGlobal").onclick = () => resetCueStyle(b,["x","y","font","weight","italic","size","width"]);
   $("resetCuePosition").onclick = () => resetCueStyle(b, ["x", "y"]);
   $("resetCueFont").onclick = () => resetCueStyle(b, ["font", "weight", "italic"]);
