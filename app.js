@@ -641,6 +641,8 @@ function updateStyleFeedback() {
     $("widenCaption").disabled = Boolean(exportController);
 
   }
+  document.querySelectorAll("[data-reset-property]").forEach(button => button.classList.toggle("hidden", !b || b[button.dataset.resetProperty] === undefined));
+  for (const [id, keys] of [["applyFontAll",["font"]],["applyWeightAll",["weight"]],["applySizeAll",["size"]],["applyWidthAll",["width"]]]) $(id).classList.toggle("hidden", ![...blocks,...manualDraft].some(cue => keys.some(key => cue[key] !== undefined)));
   $("fontAvailabilityHint").textContent = FONT_NOTES[style.font] || "";
   const overrides = blocks.filter(cue => cue.font !== undefined).length;
   $("fontOverrideNotice").textContent = `${overrides} line${overrides === 1 ? " has its" : "s have their"} own font. Changing the global font replaces those choices.`;
@@ -1106,6 +1108,8 @@ function editCueTiming(cue, changes, input = null, refreshInspector = false) {
 
 function renderInspector() {
   const box = $("inspector"), b = blocks[selected];
+  const moreOpen = box.dataset.cueId === b?.id && Boolean(box.querySelector(".more-style")?.open);
+  box.dataset.cueId = b?.id || "";
   if (!b) { box.innerHTML = '<div class="hint">Select a line on the timeline or in the list to edit it.</div>'; return; }
   const unsureNote = b.unsure
     ? '<div class="unsure-note">The AI was not sure about this line. Play it, and fix the times if they are off.<br><button type="button" class="ghost" id="markRight">The times are right</button></div>'
@@ -1161,6 +1165,8 @@ function renderInspector() {
   $("resetCueSize").onclick = () => resetCueStyle(b, ["size"]);
   $("resetCueWidth").onclick = () => resetCueStyle(b, ["width"]);
   $("deleteSelected").onclick = () => deleteBlock(selected);
+  compactSelected(b);
+  box.querySelector(".more-style").open = moreOpen;
   updateStyleFeedback();
 }
 
@@ -2020,6 +2026,7 @@ function updateStyleControls() {
   $("styleOutline").disabled = style.outlineWidth === 0;
   $("styleBoxColor").disabled = !style.box;
   $("styleBoxOpacity").disabled = !style.box;
+  $("boxOptions")?.classList.toggle("hidden", !style.box);
   $("styleBoxOpacityValue").textContent = `${Math.round(style.boxOpacity * 100)}%`;
 }
 
@@ -2067,6 +2074,49 @@ function applyStyle(source) {
   refreshFonts();
 }
 
+function inlineAction(inputId, button) {
+  const input = $(inputId), label = input.closest("label"), pair = document.createElement("div");
+  pair.className = "field-action"; label.after(pair); pair.append(label, button);
+}
+function propertyReset(inputId, key, cue, existingId) {
+  const button = existingId ? $(existingId) : document.createElement("button");
+  button.type = "button"; button.className = "ghost compact"; button.textContent = "Use global";
+  button.dataset.resetProperty = key; button.setAttribute("aria-label", `Use global ${key}`);
+  button.onclick = () => { resetCueStyle(cue, [key]); $(inputId)?.focus({ preventScroll: true }); }; inlineAction(inputId, button);
+}
+function compactSelected(cue) {
+  const panel = $("inspector"), timing = $("editStart").closest("section"), section = $("editSize").closest("section");
+  inlineAction("editStart", $("setStart")); inlineAction("editEnd", $("setEnd"));
+  const sizeRow = $("editSize").closest(".editor-row"); timing.after(sizeRow);
+  propertyReset("editSize", "size", cue, "resetCueSize"); propertyReset("editWidth", "width", cue, "resetCueWidth");
+  propertyReset("posX", "x", cue); propertyReset("posY", "y", cue);
+  const more = document.createElement("details"); more.className = "editor-help more-style"; more.innerHTML = "<summary>More style</summary>";
+  section.append(more);
+  more.append($("cueFont").closest("label"), $("cueWeight").closest(".editor-row"), $("resetCueFont"));
+  propertyReset("cueFont", "font", cue); propertyReset("cueWeight", "weight", cue); propertyReset("cueItalic", "italic", cue);
+  const help = section.querySelector('details:not(.more-style)');
+  if (help) help.append($("resetCuePosition"), $("resetCueFont"), $("useGlobal"));
+  $("editSize").closest("label").querySelector("span").firstChild.textContent = "Text size ";
+  panel.querySelectorAll(".section-actions:empty,.section-heading:empty").forEach(node => node.remove());
+  $("deleteSelected").classList.replace("danger","ghost");
+}
+function compactGlobal() {
+  const panel = $("stylePanel"), position = $("styleX").closest("section"), type = $("styleFont").closest("section");
+  panel.prepend(type); type.querySelector("h3").textContent = "Applies to all lines";
+  position.querySelector("details").append($("positionScopeNotice"), $("centerGlobalPosition"));
+  const color = $("styleColor").closest("label"), font = $("styleFont").closest("label"); font.after(color);
+  const more = document.createElement("details"); more.className = "editor-help more-style"; more.innerHTML = "<summary>More style</summary>";
+  type.append(more); more.append($("styleWeight").closest(".editor-row"), $("armenianFontSamples"), $("styleSwatch"), $("fontAvailabilityHint"));
+  for (const [input, button] of [["styleFont","applyFontAll"],["styleWeight","applyWeightAll"],["styleSize","applySizeAll"],["styleWidth","applyWidthAll"]]) {
+    inlineAction(input,$(button));
+    $(button).addEventListener("click", () => $(input).focus({ preventScroll: true }));
+  }
+  for (const [id,label] of [["styleSize","Text size"],["styleWidth","Box width (%)"]]) $(id).closest("label").firstChild.textContent=label;
+  const effects = $("styleOutlineWidth").closest("section"), outline = document.createElement("details"); outline.className="editor-help";outline.innerHTML="<summary>Outline</summary>";effects.querySelector("h3").after(outline);outline.append($("styleOutlineWidth").closest(".editor-row"));
+  $("styleBoxColor").closest(".editor-row").id="boxOptions";
+  panel.querySelectorAll(".section-actions:empty").forEach(node=>node.remove());
+}
+compactGlobal();
 syncStyleInputs(); // greys out what the default style does not use
 
 // ---------------------------------------------------------------------------
@@ -2227,11 +2277,15 @@ $("exportFps").onchange = updateExportDetails;
 video.addEventListener("loadedmetadata", updateExportDetails);
 
 function reviewClipping(signal) {
-  const clipped = editingLayouts().filter(layout => layout.overflow && layout.cue.start < video.duration && layout.cue.end > 0)
+  const clipped = editingLayouts().filter(layout => (layout.overflow && layout.cue.start < video.duration && layout.cue.end > 0) || layout.cue.end > video.duration + 1e-7)
     .sort((a, b) => blocks.indexOf(a.cue) - blocks.indexOf(b.cue));
   if (!clipped.length) return Promise.resolve(true);
   const dialog = $("exportReview"), list = $("exportClippingList");
   $("exportClippingSummary").textContent = `${clipped.length} caption${clipped.length === 1 ? " is" : "s are"} clipped. Review a line to fit or widen it, or export with the current placement.`;
+  const timing = clipped.some(layout => layout.cue.end > video.duration + 1e-7);
+  $("exportReviewHeading").textContent = timing ? "Review export timings" : "Review clipped captions";
+  $("exportAsIs").textContent = timing ? "Export anyway" : "Export as-is";
+  if (timing) $("exportClippingSummary").textContent = "Some captions extend beyond the attached source. Reattach the intended media or adjust the timings, or explicitly export the shorter video.";
   list.replaceChildren();
   return new Promise(resolve => {
     const finish = result => {
@@ -2242,7 +2296,7 @@ function reviewClipping(signal) {
     const abort = () => finish(false);
     for (const layout of clipped) {
       const index = blocks.indexOf(layout.cue), row = document.createElement("li");
-      const text = document.createElement("p"); text.textContent = `Line ${index + 1} · ${shorten(layout.cue.text, 65)} — ${clippingReason(layout)}`;
+      const text = document.createElement("p"); text.textContent = `Line ${index + 1} · ${shorten(layout.cue.text, 65)} — ${layout.cue.end > video.duration + 1e-7 ? (layout.cue.start >= video.duration - 1e-7 ? "Entirely outside the source: this line will be omitted." : "Ends after the source: this line will be cut short.") : clippingReason(layout)}`;
       const edit = document.createElement("button"); edit.type = "button"; edit.className = "ghost compact"; edit.textContent = `Edit line ${index + 1}`; edit.onclick = () => finish(index);
       row.append(text, edit); list.append(row);
     }
@@ -2278,7 +2332,7 @@ $("exportVideo").onclick = async event => {
     signal.throwIfAborted();
     if (review !== true) {
       if (typeof review === "number") reviewIndex = review;
-      status("Export not started. Adjust the clipped caption, or choose Export as-is to keep its placement.", 0);
+      status("Export not started. Review the source, timings or caption layout, or explicitly export with the current settings.", 0);
       return;
     }
     // A song without video becomes a 1920×1080 video with the lyrics on black.
@@ -2354,7 +2408,8 @@ $("exportVideo").onclick = async event => {
     exportBtn.disabled = false;
     if (reviewIndex !== null) {
       setActiveTab("selected"); selectBlock(reviewIndex, true);
-      const action = !$("fitCaption").disabled ? $("fitCaption") : !$("widenCaption").classList.contains("hidden") ? $("widenCaption") : $("editWidth");
+      const cue = blocks[reviewIndex];
+      const action = cue.end > video.duration + 1e-7 ? $(cue.start >= video.duration - 1e-7 ? "editStart" : "editEnd") : !$("fitCaption").disabled ? $("fitCaption") : !$("widenCaption").classList.contains("hidden") ? $("widenCaption") : $("editWidth");
       action.focus();
     }
   }

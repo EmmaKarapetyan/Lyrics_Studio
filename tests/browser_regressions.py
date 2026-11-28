@@ -124,6 +124,19 @@ def main():
               const video=document.getElementById('video');assert(qa.state().blocks.length===2&&qa.state().savedMediaName==='fixture.wav','restore lost cues or expected source');assert(!document.querySelector('.subtitle-overlay')&&!document.getElementById('emptyStage').classList.contains('hidden'),'restored captions obscure media prompt');
               const bytes=await(await fetch('/fixture.wav')).arrayBuffer();await qa.loadMedia(new File([bytes],'fixture.wav',{type:'audio/wav'}));await qa.waitForMedia(video,'loadeddata',()=>video.readyState>=2);video.currentTime=qa.state().blocks[0].start;await qa.waitForMedia(video,'seeked',()=>!video.seeking);qa.renderPreview();assert(document.querySelectorAll('.subtitle-overlay').length===2,'reattachment did not restore both captions');
             ''')
+        test('LS26 shorter source lists cut and omitted cues, excludes exact boundary, preserves timings', '''
+          const video=document.getElementById('video'),bytes=await(await fetch('/fixture.wav')).arrayBuffer(),short=bytes.slice(0,44+3200),header=new DataView(short);header.setUint32(4,short.byteLength-8,true);header.setUint32(40,short.byteLength-44,true);
+          await qa.loadMedia(new File([short],'short.wav',{type:'audio/wav'}));await qa.waitForMedia(video,'loadeddata',()=>video.readyState>=2);assert(Math.abs(video.duration-.2)<.001,'short fixture');
+          qa.reset([{text:'Cut',start:0,end:1},{text:'Omitted',start:1,end:2},{text:'Exact',start:0,end:.2}],{style:{size:20,y:50}});const before=qa.state();
+          const job=document.getElementById('exportVideo').onclick({preventDefault(){},stopPropagation(){}});for(let i=0;i<100&&!document.getElementById('exportReview').open;i++)await new Promise(r=>setTimeout(r,20));const list=document.getElementById('exportClippingList');assert(list.children.length===2&&list.textContent.includes('cut short')&&list.textContent.includes('omitted')&&!list.textContent.includes('Exact'),'timing review did not distinguish boundary and missing lines');document.getElementById('cancelExportReview').click();await job;assert(JSON.stringify(qa.state())===JSON.stringify(before),'review altered saved cues');
+          await qa.loadMedia(new File([bytes],'fixture.wav',{type:'audio/wav'}));await qa.waitForMedia(video,'loadeddata',()=>video.readyState>=2);const restore=qa.deferConverter(),normal=document.getElementById('exportVideo').onclick({preventDefault(){},stopPropagation(){}});for(let i=0;i<100&&!document.getElementById('status').textContent.includes('Loading the MP4 converter');i++)await new Promise(r=>setTimeout(r,20));assert(!document.getElementById('exportReview').open,'reattaching intended source retained timing warning');document.getElementById('cancelExport').click();await normal;restore();
+        ''')
+        test('LS26 compact panel keeps size/width resets independent and local sliders scoped', '''
+          qa.reset([{text:'Custom',start:0,end:1,size:43,width:40,font:'kelvinch'},{text:'Other',start:0,end:1,width:65}],{style:{width:80}});qa.setActiveTab('selected');assert(!document.querySelector('#inspector .more-style').open,'More style starts expanded');
+          for(const id of ['resetCueSize','resetCueWidth'])assert(!document.getElementById(id).closest('label'),'reset placed inside input label');
+          document.getElementById('resetCueWidth').click();assert(qa.state().blocks[0].width===undefined&&qa.state().blocks[0].size===43,'width reset changed size');qa.undo();document.getElementById('resetCueSize').click();assert(qa.state().blocks[0].size===undefined&&qa.state().blocks[0].width===40,'size reset changed width');qa.undo();
+          const x=document.getElementById('posX');assert(x.type==='range'&&document.getElementById('posY').type==='range','position sliders replaced');x.value=55;x.dispatchEvent(new Event('input',{bubbles:true}));assert(qa.state().blocks[0].x===55&&qa.state().style.x===50,'local slider moved global anchor');
+        ''')
         test('319-LS13 239, 240, 241 and 300 short split cues commit at their generated precision', '''
           for(const count of [239,240,241,300]){
             qa.reset([],{lyrics:Array.from({length:count},(_,i)=>'QA cue '+(i+1)).join(String.fromCharCode(10))});
@@ -693,7 +706,7 @@ def main():
               assert(![...document.querySelector('.tab-content.active').querySelectorAll('.block-list,.edit-block-list')].some(el=>['auto','scroll'].includes(getComputedStyle(el).overflowY)),'nested list scroller remains');
             }
             qa.setActiveTab('selected');scroller.scrollTop=0;document.getElementById('deleteSelected').focus();await nextFrame();
-            assert(scroller.scrollTop>0,'focus did not reveal offscreen control');
+            assert(scroller.scrollTop>0||document.getElementById('deleteSelected').getBoundingClientRect().bottom<=scroller.getBoundingClientRect().bottom,'focus did not reveal offscreen control');
             qa.setActiveTab('edit');scroller.scrollTop=0;await nextFrame();
             const grip=document.querySelector('.move-grip'),r=grip.getBoundingClientRect(),edge=scroller.getBoundingClientRect(),beforeDrag=JSON.stringify(qa.state().blocks);
             grip.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,button:0,buttons:1,pointerId:123,clientX:r.x+r.width/2,clientY:r.y+r.height/2}));
@@ -752,9 +765,9 @@ def main():
           assert(full.title==='Enter fullscreen'&&getComputedStyle(full.querySelector('.fullscreen-enter')).display!=='none','external fullscreen exit left stale icon');
           const scroller=document.querySelector('.tab-panel-body'),card=document.querySelector('.right-panel');card.scrollIntoView({block:'start'});await next();
           for(const tab of ['selected','style','edit','list']){
-            qa.setActiveTab(tab);await next();assert(scroller.dataset.overflow==='true','long tab has no inset '+tab);scroller.scrollTop=scroller.scrollHeight;await next();
+            qa.setActiveTab(tab);await next();scroller.scrollTop=scroller.scrollHeight;await next();
             const controls=[...document.querySelector('.tab-content.active').querySelectorAll('button,input,select,textarea,summary')];const last=controls.reverse().find(el=>!el.disabled&&el.getClientRects().length);last.focus({preventScroll:true});await next();
-            assert(scroller.getBoundingClientRect().bottom-last.getBoundingClientRect().bottom>=48,'last control pinned to bottom '+tab);
+            assert(scroller.dataset.overflow!=='true'||scroller.getBoundingClientRect().bottom-last.getBoundingClientRect().bottom>=48,'last control pinned to bottom '+tab);
           }
           qa.reset([{text:'Short',start:0,end:2}]);qa.setActiveTab('list');await next();assert(scroller.dataset.overflow==='false','short tab has unnecessary trailing space');
         ''')
@@ -969,6 +982,11 @@ def main():
                 URL.revokeObjectURL(output.src);
               }
               await enc.deleteFile('fit-source.webm');await enc.deleteFile('fit-source.mp4');
+            ''')
+            test('LS26 explicit Export anyway preserves intentional short output and saved timings', '''
+              const enc=await qa.loadFFmpeg(),source=await(await fetch('/tests/fixtures/clock.webm')).arrayBuffer();await enc.writeFile('ls26-source.webm',new Uint8Array(source));assert(await enc.exec(['-y','-i','ls26-source.webm','-t','0.2','-r','30','-c:v','libx264','-preset','ultrafast','-an','ls26-short.mp4'])===0,'short video fixture failed');await qa.loadMedia(new File([await enc.readFile('ls26-short.mp4')],'short.mp4',{type:'video/mp4'}));document.getElementById('exportFps').value='30';const video=document.getElementById('video');await qa.waitForMedia(video,'loadeddata',()=>video.readyState>=2);
+              qa.reset([{text:'Cut',start:0,end:1},{text:'Omitted',start:1,end:2},{text:'Boundary',start:0,end:.2}],{style:{size:20,y:50}});const before=qa.state().blocks,captured=qa.captureExport();await document.getElementById('exportVideo').onclick({preventDefault(){},stopPropagation(){}});const result=captured.get();captured.restore();assert(result,'explicit short export failed');const output=document.createElement('video');output.src=URL.createObjectURL(result.blob);await qa.waitForMedia(output,'loadeddata',()=>output.readyState>=2);assert(Math.abs(output.duration-.2)<.03&&JSON.stringify(qa.state().blocks)===JSON.stringify(before),'export padded output or altered cues');await fetch('/ls26-short-export.mp4',{method:'POST',body:result.blob});URL.revokeObjectURL(output.src);
+              const fixture=await(await fetch('/tests/fixtures/clock.webm')).arrayBuffer();window.qaFixture=new File([fixture],'clock.webm',{type:'video/webm'});await qa.loadMedia(window.qaFixture);await qa.waitForMedia(video,'loadeddata',()=>video.readyState>=2);
             ''')
             test('QAV2-01/02 MP4 tails, silent/long audio and odd portrait dimensions', '''
               const encoder=await qa.loadFFmpeg();document.getElementById('exportFps').value='30';
