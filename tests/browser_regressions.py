@@ -146,7 +146,7 @@ def main():
           document.getElementById('resetCueSize').click();assert(qa.state().blocks[0].size===undefined&&document.getElementById('resetCueSize').disabled,'size reset state wrong');assert(JSON.stringify(rects())===JSON.stringify(before),'size reset shifted controls');
           qa.undo();assert(!document.getElementById('resetCueSize').disabled&&document.getElementById('resetCueWidth').disabled,'Undo did not update reset states');qa.redo();assert(document.getElementById('resetCueSize').disabled,'Redo did not update reset state');
           qa.selectBlock(1,false);assert(document.getElementById('resetCueSize').disabled&&document.getElementById('resetCueWidth').disabled,'equal local values should disable resets');
-          qa.setActiveTab('style');const input=document.getElementById('styleWidth');input.value=90;input.dispatchEvent(new Event('input',{bubbles:true}));qa.setActiveTab('selected');assert(document.getElementById('editWidth').value==='90'&&document.getElementById('resetCueWidth').disabled,'global change did not refresh state');
+          qa.setActiveTab('style');const input=document.getElementById('styleWidth');input.value=90;input.dispatchEvent(new Event('input',{bubbles:true}));document.getElementById('applyWidthAll').click();qa.setActiveTab('selected');assert(document.getElementById('editWidth').value==='90'&&document.getElementById('resetCueWidth').disabled,'global change did not refresh state');
         ''')
         test('Position sync setup', '''
           qa.reset([{text:'Position sync',start:0,end:4}],{style:{x:50,y:50}});qa.setActiveTab('style');document.getElementById('styleYNumber').focus();
@@ -173,7 +173,16 @@ def main():
           const weight=document.getElementById('cueWeight');weight.value='600';weight.dispatchEvent(new Event('change',{bubbles:true}));assert(!document.querySelector('[data-reset-property="weight"]').disabled,'reset state waited for font loading');
           for(const [key,id,expected] of [['font','cueFont','webstart'],['weight','cueWeight','400'],['italic','cueItalic','false']]){document.querySelector('[data-reset-property="'+key+'"]').click();assert(document.getElementById(id).value===expected&&document.querySelector('[data-reset-property="'+key+'"]').disabled,'reset did not display effective '+key);}
           const reset=document.getElementById('useGlobal'),del=document.getElementById('deleteSelected');assert(reset.closest('.editor-footer')&&reset.getBoundingClientRect().left<del.getBoundingClientRect().left,'footer actions misplaced');reset.click();assert(qa.state().blocks[0].size===undefined&&qa.state().blocks[0].width===undefined,'Reset did not reset local style');qa.undo();assert(qa.state().blocks[0].size===45&&qa.state().blocks[0].width===60,'Reset undo failed');
-          qa.setActiveTab('style');for(const id of ['applyFontAll','applyWeightAll','applySizeAll','applyWidthAll'])assert(getComputedStyle(document.getElementById(id)).display==='none','obsolete apply action visible');const center=document.getElementById('centerGlobalPosition');assert(center.closest('.position-footer')&&document.getElementById('globalPositionReadout').closest('.position-footer'),'position footer not grouped');
+          qa.setActiveTab('style');for(const id of ['applyFontAll','applyWeightAll','applySizeAll','applyWidthAll'])assert(getComputedStyle(document.getElementById(id)).display!=='none','apply action missing');const center=document.getElementById('centerGlobalPosition');assert(center.closest('.position-footer')&&document.getElementById('globalPositionReadout').closest('.position-footer'),'position footer not grouped');
+        ''')
+        test('Explicit Apply keeps edits pending and commits only the chosen property', '''
+          for(const [key,id,value,button] of [['font','styleFont','serif','applyFontAll'],['weight','styleWeight',400,'applyWeightAll'],['size','styleSize',52,'applySizeAll'],['width','styleWidth',90,'applyWidthAll']]){
+            qa.reset([{text:'First',start:0,end:2,font:'kelvinch',weight:600,size:45,width:60},{text:'Second',start:0,end:2}],{style:{font:'webstart',weight:800,size:36,width:80},manualDraft:[{text:'Draft',start:0,end:2,width:25,size:30}]});qa.setActiveTab('style');const before=qa.state(),input=document.getElementById(id);input.value=value;input.dispatchEvent(new Event(['font','weight'].includes(key)?'change':'input',{bubbles:true}));input.dispatchEvent(new Event('change',{bubbles:true}));
+            assert(JSON.stringify(qa.state())===JSON.stringify(before),'editing immediately applied '+key);assert(!document.getElementById(button).disabled&&!document.getElementById(button).hidden,'pending Apply unavailable');document.getElementById(button).click();const after=qa.state();assert(after.style[key]===value&&after.blocks.every(cue=>cue[key]===undefined)&&after.manualDraft[0][key]===undefined,'Apply missed default/cue/draft '+key);
+            for(let i=0;i<before.blocks.length;i++){const a={...before.blocks[i]},b={...after.blocks[i]};delete a[key];delete b[key];assert(JSON.stringify(a)===JSON.stringify(b),'Apply changed unrelated '+key);}
+            qa.undo();assert(JSON.stringify(qa.state())===JSON.stringify(before),'Apply Undo lost previous '+key);qa.redo();assert(qa.state().style[key]===value,'Apply Redo failed '+key);
+          }
+          qa.reset([{text:'Pending',start:0,end:2,width:60}],{style:{size:36,width:80}});const size=document.getElementById('styleSize'),width=document.getElementById('styleWidth');size.value=50;size.dispatchEvent(new Event('input',{bubbles:true}));width.value=90;width.dispatchEvent(new Event('input',{bubbles:true}));document.getElementById('applyWidthAll').click();assert(qa.state().style.width===90&&qa.state().style.size===36&&document.getElementById('styleSize').value==='50','Apply width committed pending size');document.getElementById('applySizeAll').click();assert(qa.state().style.size===50,'other pending edit was lost');
         ''')
         test('319-LS13 239, 240, 241 and 300 short split cues commit at their generated precision', '''
           for(const count of [239,240,241,300]){
@@ -298,7 +307,7 @@ def main():
           layer.dispatchEvent(new PointerEvent('pointerup',{pointerId:6}));
           assert(qa.state().style.x>35 && qa.state().blocks[1].x===undefined&&qa.state().blocks[1].y===undefined,'global drag did not replace coordinates');
           qa.undo();assert(qa.state().style.x===35,'drag not one undo');
-          document.getElementById('styleFont').value='serif'; document.getElementById('styleFont').dispatchEvent(new Event('change',{bubbles:true}));
+          document.getElementById('styleFont').value='serif'; document.getElementById('styleFont').dispatchEvent(new Event('change',{bubbles:true}));document.getElementById('applyFontAll').click();
           await document.fonts.ready; assert(qa.state().style.font==='serif','font selection');
         ''')
         test('LS-14 tap stop preserves untouched cue times', '''
@@ -451,9 +460,9 @@ def main():
           qa.reset([{text:'Hello Հայերեն',start:0,end:12},{text:'Override',start:0,end:12,font:'serif',weight:600,italic:false}]);
           const video=document.getElementById('video');video.currentTime=1;await qa.waitForMedia(video,'seeked',()=>!video.seeking);qa.renderPreview();
           const select=document.getElementById('styleFont');assert(select.options.length===18,'font families missing');
-          for(const option of select.options){select.value=option.value;select.dispatchEvent(new Event('change',{bubbles:true}));await qa.waitForFonts();
+          for(const option of select.options){select.value=option.value;select.dispatchEvent(new Event('change',{bubbles:true}));document.getElementById('applyFontAll').click();await qa.waitForFonts();
             assert(qa.state().style.font===option.value,'font choice did not apply');}
-          const weight=document.getElementById('styleWeight');weight.value=400;weight.dispatchEvent(new Event('change',{bubbles:true}));
+          const weight=document.getElementById('styleWeight');weight.value=400;weight.dispatchEvent(new Event('change',{bubbles:true}));document.getElementById('applyWeightAll').click();
           const italic=document.getElementById('styleItalic');italic.checked=true;italic.dispatchEvent(new Event('change',{bubbles:true}));await qa.waitForFonts();
           const {fontSpec}=await import('/caption-layout.js');
           assert(fontSpec(qa.state().blocks[0],qa.state().style,36).startsWith('italic 400'),'global font style not inherited');
@@ -532,7 +541,7 @@ def main():
         test('C4-LS05 gap feedback keeps playback truth and previews only on request', '''
           qa.reset([{text:'Starts later',start:3.5,end:4}]);const video=document.getElementById('video');video.pause();video.currentTime=1;
           await qa.waitForMedia(video,'seeked',()=>!video.seeking);qa.setActiveTab('style');
-          const font=document.getElementById('styleFont');font.value='serif';font.dispatchEvent(new Event('change',{bubbles:true}));await qa.waitForFonts();
+          const font=document.getElementById('styleFont');font.value='serif';font.dispatchEvent(new Event('change',{bubbles:true}));document.getElementById('applyFontAll').click();await qa.waitForFonts();
           assert(video.currentTime===1&&!document.querySelector('#overlay .subtitle-overlay'),'style edit changed playhead or added false caption');
           assert(!document.getElementById('gapNotice').classList.contains('hidden'),'gap explanation missing');
           assert(document.getElementById('styleSwatch').textContent.includes('Բարև')&&document.getElementById('styleSwatch').textContent.includes('Verse 1'),'global style swatch missing');
@@ -546,7 +555,7 @@ def main():
         ''')
         keys('#styleSize','\ue009a\ue000180\ue004')
         test('C4-LS04 global invalid size clamps on real Tab and replaces only size overrides', '''
-          assert(document.getElementById('styleSize').value==='120'&&document.getElementById('styleSize').validity.valid,'global size still invalid after Tab');
+          document.getElementById('applySizeAll').click();assert(document.getElementById('styleSize').value==='120'&&document.getElementById('styleSize').validity.valid,'global size still invalid after Tab');
           assert(qa.state().style.size===120&&qa.state().blocks[0].size===undefined&&qa.state().blocks[0].font==='script','global size did not replace only size');
           qa.setActiveTab('selected');document.getElementById('editSize').focus();
         ''')
@@ -604,13 +613,13 @@ def main():
             qa.reset([{text:'First custom',start:0,end:4,font:'typewriter',weight:600,italic:false,size:57,x:25,y:30},{text:'Overlap',start:0,end:4},{text:'Later',start:5,end:8}],{manualDraft:[{text:'Draft',start:0,end:2,font:'typewriter',weight:600,italic:false,size:57,x:25,y:30}]});qa.setActiveTab('style');
             if(key==='outline'){const width=document.getElementById('styleOutlineWidth');width.value=3;width.dispatchEvent(new Event('input',{bubbles:true}));}
             if(['boxColor','boxOpacity'].includes(key)){const box=document.getElementById('styleBox');box.checked=true;box.dispatchEvent(new Event('change',{bubbles:true}));}
-            const before=qa.state(),input=document.getElementById(id);assert(!input.disabled,'global test control unavailable: '+key);if(input.type==='checkbox')input.checked=value;else input.value=value;input.dispatchEvent(new Event(event,{bubbles:true}));await qa.waitForFonts();
+            const before=qa.state(),input=document.getElementById(id);assert(!input.disabled,'global test control unavailable: '+key);if(input.type==='checkbox')input.checked=value;else input.value=value;input.dispatchEvent(new Event(event,{bubbles:true}));const applyId={font:'applyFontAll',weight:'applyWeightAll',size:'applySizeAll',width:'applyWidthAll'}[key];if(applyId)document.getElementById(applyId).click();await qa.waitForFonts();
             const after=qa.state();assert(after.style[key]===value&&after.blocks.every(b=>b[key]===undefined)&&after.manualDraft[0][key]===undefined,'global property missed first/overlap/later/draft: '+key);
             for(const group of ['blocks','manualDraft'])for(let i=0;i<before[group].length;i++){const a={...before[group][i]},b={...after[group][i]};delete a[key];delete b[key];assert(JSON.stringify(a)===JSON.stringify(b),'global '+key+' reset an unrelated property');}
             qa.undo();assert(JSON.stringify(qa.state())===JSON.stringify(before),'Undo did not restore global and local '+key);qa.redo();assert(qa.state().style[key]===value&&qa.state().blocks[0][key]===undefined,'Redo missed '+key);
           }
           qa.reset([{text:'Local weight',start:0,end:4}],{style:{weight:400}});qa.setActiveTab('selected');const local=document.getElementById('cueWeight');local.value='600';local.dispatchEvent(new Event('change',{bubbles:true}));assert(qa.state().blocks[0].weight===600&&qa.state().style.weight===400,'Selected Line edit was not local');
-          qa.setActiveTab('style');const input=document.getElementById('styleWeight');input.value='800';input.dispatchEvent(new Event('change',{bubbles:true}));assert(qa.state().blocks[0].weight===undefined,'later global edit skipped new local override');
+          qa.setActiveTab('style');const input=document.getElementById('styleWeight');input.value='800';input.dispatchEvent(new Event('change',{bubbles:true}));document.getElementById('applyWeightAll').click();assert(qa.state().blocks[0].weight===undefined,'later global edit skipped new local override');
           await qa.autosave(true);const saved=JSON.parse(localStorage.getItem(qa.STORAGE_KEY));assert(saved.style.weight===800&&saved.blocks[0].weight===undefined,'global replacement not persisted');
         ''')
         test('Fullscreen preserves caption proportions, wrapping and export geometry', '''
@@ -657,7 +666,7 @@ def main():
           assert(new Set(hashes).size===7,'Armenian choices silently share fallback glyphs');
           assert(new Set(armenianHashes).size===7,'different Latin faces disguised a shared Armenian fallback');
           document.getElementById('armenianFontSamples').open=true;await new Promise(r=>setTimeout(r,30));const samples=document.querySelectorAll('#armenianFontSampleList [data-font]');assert(samples.length===7&&[...samples].every(button=>button.querySelector('span').textContent===FONT_SAMPLE),'comparison does not use required text');
-          document.querySelector('#armenianFontSampleList [data-font="tiny5duo"]').click();await qa.waitForFonts();assert(qa.state().style.font==='tiny5duo'&&qa.state().blocks[0].font===undefined&&qa.state().blocks[0].weight===600&&qa.state().blocks[0].x===25&&qa.state().blocks[0].size===48,'sample selection did not apply only font globally');
+          document.querySelector('#armenianFontSampleList [data-font="tiny5duo"]').click();document.getElementById('applyFontAll').click();await qa.waitForFonts();assert(qa.state().style.font==='tiny5duo'&&qa.state().blocks[0].font===undefined&&qa.state().blocks[0].weight===600&&qa.state().blocks[0].x===25&&qa.state().blocks[0].size===48,'sample selection did not apply only font globally');
           qa.undo();assert(qa.state().blocks[0].font==='script','font selection Undo lost override');
           for(const font of ['sans','serif','mardoto','armenianMono','handjet']){qa.reset([{text:FONT_SAMPLE,start:0,end:12,font}],{style:{font}});assert(document.getElementById('styleFont').value===font&&document.getElementById('cueFont').value===font,'legacy saved font not represented');await qa.waitForFonts();assert(qa.sanitizeBlocks(qa.state().blocks)[0].font===font,'legacy font dropped on import');}
           qa.reset([{text:FONT_SAMPLE,start:0,end:12}],{style:{size:36}});assert(qa.state().style.font==='sans','pre-picker project changed its original default font');
@@ -827,7 +836,7 @@ def main():
         test('910 global width inheritance, property isolation, add/undo, Save/Open and recovery', '''
           const video=document.getElementById('video');video.pause();video.currentTime=.1;await qa.waitForMedia(video,'seeked',()=>!video.seeking);
           qa.reset([{text:'A',start:0,end:1,width:30,size:30,x:50,y:50,font:'kelvinch'},{text:'B',start:0,end:1,width:65,size:43,x:50,y:50,italic:true}],{manualDraft:[{text:'Draft',start:0,end:1,width:25}],style:{font:'webstart',width:80}});
-          const before=qa.state();qa.setActiveTab('style');const input=document.getElementById('styleWidth');input.value=100;input.dispatchEvent(new Event('input',{bubbles:true}));input.dispatchEvent(new Event('change',{bubbles:true}));
+          const before=qa.state();qa.setActiveTab('style');const input=document.getElementById('styleWidth');input.value=100;input.dispatchEvent(new Event('input',{bubbles:true}));input.dispatchEvent(new Event('change',{bubbles:true}));document.getElementById('applyWidthAll').click();
           const after=qa.state();assert(after.style.width===100&&after.blocks.every(b=>b.width===undefined)&&after.manualDraft[0].width===undefined,'global width did not replace local/draft widths');
           for(let i=0;i<2;i++){const strip=b=>{const copy={...b};delete copy.width;return JSON.stringify(copy);};assert(strip(before.blocks[i])===strip(after.blocks[i]),'global width changed unrelated property');}
           assert(qa.editingLayouts().every(l=>Math.abs(l.boxWidth-qa.getMediaBounds().width)<.01&&l.size===(l.cue.size??qa.state().style.size)),'inherited global width geometry or size wrong');
@@ -885,7 +894,7 @@ def main():
             test('full MP4 conversion with original audio and sampled caption boundary', '''
               document.getElementById('exportFps').value='30';
               qa.reset([{text:'OPEN',start:0,end:.1,font:'typewriter',weight:600,size:57,italic:false,x:25,y:20},{text:'BETA',start:.5,end:1.4,font:'handjet'},{text:'ALPHA',start:.55,end:1.45,font:'mardoto'}]);
-              for(const [id,value] of [['styleFont','kelvinch'],['styleWeight','400'],['styleSize','45'],['styleY','70']]){const input=document.getElementById(id);input.value=value;input.dispatchEvent(new Event(['styleFont','styleWeight'].includes(id)?'change':'input',{bubbles:true}));}const italic=document.getElementById('styleItalic');italic.checked=true;italic.dispatchEvent(new Event('change',{bubbles:true}));await qa.waitForFonts();
+              for(const [id,value] of [['styleFont','kelvinch'],['styleWeight','400'],['styleSize','45'],['styleY','70']]){const input=document.getElementById(id);input.value=value;input.dispatchEvent(new Event(['styleFont','styleWeight'].includes(id)?'change':'input',{bubbles:true}));const action={styleFont:'applyFontAll',styleWeight:'applyWeightAll',styleSize:'applySizeAll'}[id];if(action)document.getElementById(action).click();}const italic=document.getElementById('styleItalic');italic.checked=true;italic.dispatchEvent(new Event('change',{bubbles:true}));await qa.waitForFonts();
               assert(qa.state().blocks.every(cue=>['font','weight','size','italic','y'].every(key=>cue[key]===undefined))&&qa.state().blocks[0].x===25,'global export style did not replace exactly requested overrides');
               const captured=qa.captureExport();
               await document.getElementById('exportVideo').onclick({preventDefault(){},stopPropagation(){}});
@@ -1001,7 +1010,7 @@ def main():
                 assert(document.querySelector('.subtitle-overlay').textContent===plain,'background changed actual '+width+' preview wrapping');
                 const text='Բարև, ո՞նց ես։ Ե՛կ երգենք միասին այս երկար տողը · High quality video test';
                 qa.reset([{text,start:0,end:.4,width:30},{text:'Second line',start:0,end:.8,width:65,size:43,font:'kelvinch',x:50,y:30}],{style:{font:'webstart',weight:800,size:36,y:86,box:true,boxColor:'#ff0000',boxOpacity:1}});
-                qa.setActiveTab('style');const input=document.getElementById('styleWidth');input.value=100;input.dispatchEvent(new Event('input',{bubbles:true}));input.dispatchEvent(new Event('change',{bubbles:true}));await qa.waitForFonts();
+                qa.setActiveTab('style');const input=document.getElementById('styleWidth');input.value=100;input.dispatchEvent(new Event('input',{bubbles:true}));input.dispatchEvent(new Event('change',{bubbles:true}));document.getElementById('applyWidthAll').click();await qa.waitForFonts();
                 qa.setActiveTab('selected');qa.selectBlock(0,false);const before=qa.state(),initial=qa.editingLayouts([before.blocks[0]])[0];
                 if(height>width)assert(initial.offFrame&&!initial.tooTall&&initial.lines.length>=4,'portrait default did not reproduce clipping');
                 if(initial.offFrame)document.getElementById('fitCaption').click();

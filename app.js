@@ -40,6 +40,8 @@ let savedMediaName = ""; // file name from a restored session or project, shown 
 let manualDraft = [], manualSelected = -1;
 const style = { x: 50, y: 86, font: "webstart", weight: 800, italic: false, size: 36, width: 80, color: "#ffffff", outline: "#000000", outlineWidth: 0, box: false, boxColor: "#000000", boxOpacity: 0.35 };
 const DEFAULT_STYLE = Object.freeze({ ...style });
+let pendingGlobalStyle = {};
+const EXPLICIT_GLOBAL_KEYS = ["font", "weight", "size", "width"];
 
 const $ = id => document.getElementById(id);
 const media = $("media"), lyrics = $("lyrics"), video = $("video"), overlay = $("overlay"), tracks = $("tracks");
@@ -649,15 +651,16 @@ function updateStyleFeedback() {
   if(b) for(const [id,key] of [["cueFont","font"],["cueWeight","weight"],["cueItalic","italic"]]) if($(id)) $(id).value = String(b[key] ?? style[key]);
   for (const [id, keys] of [["applyFontAll",["font"]],["applyWeightAll",["weight"]],["applySizeAll",["size"]],["applyWidthAll",["width"]]]) {
     $(id).classList.remove("hidden");
-    $(id).disabled = Boolean(exportController) || ![...blocks,...manualDraft].some(cue => keys.some(key => cue[key] !== undefined));
+    $(id).disabled = Boolean(exportController) || !(keys.some(key => key in pendingGlobalStyle && pendingGlobalStyle[key] !== style[key]) || [...blocks,...manualDraft].some(cue => keys.some(key => cue[key] !== undefined)));
   }
-  $("fontAvailabilityHint").textContent = FONT_NOTES[style.font] || "";
+  const draftStyle = { ...style, ...pendingGlobalStyle };
+  $("fontAvailabilityHint").textContent = FONT_NOTES[draftStyle.font] || "";
   const overrides = blocks.filter(cue => cue.font !== undefined).length;
   $("fontOverrideNotice").textContent = `${overrides} line${overrides === 1 ? " has its" : "s have their"} own font. Changing the global font replaces those choices.`;
   $("fontOverrideNotice").classList.toggle("hidden", overrides === 0);
-  $("armenianFontSampleList").querySelectorAll("[data-font]").forEach(button => button.setAttribute("aria-pressed", String(button.dataset.font === style.font)));
+  $("armenianFontSampleList").querySelectorAll("[data-font]").forEach(button => button.setAttribute("aria-pressed", String(button.dataset.font === draftStyle.font)));
   const swatch = $("styleSwatch");
-  Object.assign(swatch.style, { font: fontSpec({}, style, Math.min(32, style.size)), color: style.color, webkitTextStroke: `${Math.min(2, style.outlineWidth)}px ${style.outline}`, paintOrder: "stroke fill" });
+  Object.assign(swatch.style, { font: fontSpec({}, draftStyle, Math.min(32, draftStyle.size)), color: style.color, webkitTextStroke: `${Math.min(2, style.outlineWidth)}px ${style.outline}`, paintOrder: "stroke fill" });
 }
 
 function editingLayouts(cues = blocks) {
@@ -1979,6 +1982,12 @@ $("stylePanel").addEventListener("change", () => { styleEditTarget = null; });
 $("stylePanel").addEventListener("focusout", () => { styleEditTarget = null; });
 
 function setStyle(changes, target) {
+  const keys = Object.keys(changes);
+  if (keys.length === 1 && EXPLICIT_GLOBAL_KEYS.includes(keys[0])) {
+    Object.assign(pendingGlobalStyle, changes);
+    updateStyleFeedback();
+    return;
+  }
   beginStyleEdit(target);
   applyGlobalStyle(changes);
   updateStyleControls();
@@ -1994,19 +2003,22 @@ function applyGlobalStyle(changes) {
 
 [["styleWidth", "width"], ["styleSize", "size"], ["styleOutlineWidth", "outlineWidth"], ["styleXNumber", "x"], ["styleYNumber", "y"]].forEach(([id, key]) => {
   const input = $(id), [min, max] = STYLE_LIMITS[key];
-  bindBoundedNumber(input, { min, max, get: () => style[key], apply: value => setStyle({ [key]: value }, input), digits: ["x", "y"].includes(key) ? 1 : 0 });
+  bindBoundedNumber(input, { min, max, get: () => pendingGlobalStyle[key] ?? style[key], apply: value => setStyle({ [key]: value }, input), digits: ["x", "y"].includes(key) ? 1 : 0 });
   input.addEventListener("wheel", () => { if (document.activeElement === input) input.blur(); }, { passive: true });
 });
-$("applyFontAll").onclick = () => { pushUndo(); [...blocks, ...manualDraft].forEach(cue => delete cue.font); renderPreview(); renderInspector(); refreshFonts(); status("Every line now uses the selected global font. Undo restores individual fonts."); };
-$("applyWeightAll").onclick = () => { styleEditTarget = null; pushUndo(); [...blocks, ...manualDraft].forEach(cue => delete cue.weight); renderPreview(); renderInspector(); refreshFonts(); status(`Every line now uses weight ${style.weight}. Undo restores individual weights.`); };
-$("applySizeAll").onclick = () => { pushUndo(); [...blocks, ...manualDraft].forEach(b => delete b.size); renderPreview(); renderInspector(); status(`All lines now inherit the global size ${style.size}. Undo restores custom sizes.`); };
-$("applyWidthAll").onclick = () => {
-  styleEditTarget = null;
-  pushUndo();
-  applyGlobalStyle({ width: style.width });
-  renderPreview(); renderInspector();
-  status(`All lines now inherit the global width ${style.width}%. Undo restores custom widths.`);
-};
+for (const [id, key] of [["applyFontAll","font"],["applyWeightAll","weight"],["applySizeAll","size"],["applyWidthAll","width"]]) {
+  $(id).onclick = () => {
+    styleEditTarget = null;
+    pushUndo();
+    const value = pendingGlobalStyle[key] ?? style[key];
+    delete pendingGlobalStyle[key];
+    applyGlobalStyle({ [key]: value });
+    updateStyleControls(); renderPreview(); renderInspector();
+    if (["font","weight"].includes(key)) refreshFonts();
+    status(`Global ${key} applied to all lines. Undo restores the previous values.`);
+  };
+  $(id).title = `Apply the selected ${key} to every line`;
+}
 $("centerGlobalPosition").onclick = e => { setStyle({ x: 50, y: 50 }, e.currentTarget); syncStyleInputs(); };
 $("useSelectedGlobalPosition").onclick = () => { if (blocks[selected]) resetCueStyle(blocks[selected], ["x", "y"]); };
 
@@ -2022,6 +2034,7 @@ $("styleBoxColor").oninput = e => setStyle({ boxColor: e.target.value }, e.targe
 $("styleBoxOpacity").oninput = e => setStyle({ boxOpacity: Number(e.target.value) }, e.target);
 
 $("resetStyle").onclick = e => {
+  pendingGlobalStyle = {};
   setStyle({ ...DEFAULT_STYLE }, e.currentTarget);
   styleEditTarget = null;
   syncStyleInputs();
@@ -2054,11 +2067,11 @@ function syncStyleInputs() {
   $("styleYNumber").value = style.y;
   $("styleX").value = style.x;
   $("styleY").value = style.y;
-  $("styleFont").value = style.font;
-  $("styleWeight").value = style.weight;
+  $("styleFont").value = pendingGlobalStyle.font ?? style.font;
+  $("styleWeight").value = pendingGlobalStyle.weight ?? style.weight;
   $("styleItalic").checked = style.italic;
-  $("styleSize").value = style.size;
-  $("styleWidth").value = style.width;
+  $("styleSize").value = pendingGlobalStyle.size ?? style.size;
+  $("styleWidth").value = pendingGlobalStyle.width ?? style.width;
   $("styleColor").value = style.color;
   $("styleOutline").value = style.outline;
   $("styleOutlineWidth").value = style.outlineWidth;
@@ -2071,6 +2084,7 @@ function syncStyleInputs() {
 // Copies the style settings from a project file, the autosave or an Undo step. Values of the wrong
 // type are skipped and numbers are put into range, so a damaged file cannot hide the text.
 function applyStyle(source) {
+  pendingGlobalStyle = {};
   Object.assign(style, DEFAULT_STYLE);
   if (!source || typeof source !== "object") { syncStyleInputs(); return; }
   // Older project files predate the font picker and used the original sans face.
@@ -2165,7 +2179,7 @@ function refineMockupGlobal() {
   position.classList.add("global-position-section");
   const positionHelp=position.querySelector("details"); positionHelp.hidden=true;
   const positionFooter=document.createElement("div"); positionFooter.className="position-footer"; position.append(positionFooter); positionFooter.append($("centerGlobalPosition"),$("globalPositionReadout"));
-  for(const id of ["applyFontAll","applyWeightAll","applySizeAll","applyWidthAll"]) $(id).hidden=true;
+  for(const id of ["applyFontAll","applyWeightAll","applySizeAll","applyWidthAll"]) $(id).hidden=false;
   const styleHelp=more.querySelector("details:not(#armenianFontSamples)"); if(styleHelp) styleHelp.hidden=true;
   $("styleWeight").closest(".editor-row").classList.add("weight-slant-row");
 }
@@ -2665,6 +2679,7 @@ $("clearAll").onclick = () => {
   if ($("exportVideo").disabled) return status("Wait until the export has finished, then clear the page.");
   if (pageIsEmpty()) return status("The page is already empty.");
   if (!confirm("Clear this project? This removes the video or song, the lyrics, all lines and the style. Saved browser recovery copies are kept.\n\nUntil you close or reload the page, Undo brings it all back.")) return;
+  pendingGlobalStyle = {};
   if (tap) finishTapAlong(false);
   pushUndo(pageSnapshot());
   projectRevision++;
