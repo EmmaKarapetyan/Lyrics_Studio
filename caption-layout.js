@@ -1,5 +1,11 @@
 // Shared by the DOM preview and canvas recorder. All coordinates are picture pixels.
 export const FONT_FAMILIES = {
+  webstart: '"Studio Webstart", "Studio Sans", "Studio Armenian", sans-serif',
+  kelvinch: '"Studio Kelvinch", "Studio Armenian Serif", serif',
+  bainsley: '"Studio Bainsley", "Studio Armenian", sans-serif',
+  openGost: '"Studio OpenGOST", "Studio Sans", "Studio Armenian", sans-serif',
+  tiny5duo: '"Studio Tiny5 Duo", "Studio Sans", "Studio Armenian", sans-serif',
+  armenianCondensed: '"Studio Armenian Condensed", "Studio Sans", sans-serif',
   sans: '"Studio Sans", "Studio Armenian", sans-serif',
   serif: '"Studio Serif", "Studio Armenian Serif", serif',
   mardoto: '"Studio Mardoto", "Studio Armenian", sans-serif',
@@ -14,8 +20,11 @@ export const FONT_FAMILIES = {
   script: '"Studio Script", "Studio Armenian Serif", cursive'
 };
 export const FONT_NAMES = { mardoto: "Mardoto — modern", sans: "Noto Sans", serif: "Noto Serif", armenianMono: "DejaVu Mono — monospaced", typewriter: "TT2020 — vintage typewriter", handjet: "Handjet — dotted display", montserrat: "Montserrat", oswald: "Oswald", mono: "Roboto Mono", comfortaa: "Comfortaa", playfair: "Playfair Display", script: "Dancing Script" };
-export const ARMENIAN_FONT_IDS = ["mardoto", "sans", "serif", "armenianMono", "typewriter", "handjet"];
-export const FONT_NOTES = { mardoto: "Regular, bold, black and italic faces.", armenianMono: "Regular and bold faces; other weights use the closest available face.", typewriter: "Original regular typewriter face; bold and italic use browser synthesis.", handjet: "Dotted display lettering with variable weight. Best at larger sizes." };
+Object.assign(FONT_NAMES, { webstart: "Webstart Armenian — everyday", kelvinch: "Kelvinch — classic serif", bainsley: "Bainsley — soft & rounded", openGost: "OpenGOST Armenian — industrial", tiny5duo: "Tiny5 Duo — retro pixel", armenianCondensed: "Noto Sans Armenian Condensed — fast lines" });
+export const ARMENIAN_FONT_IDS = ["webstart", "kelvinch", "bainsley", "openGost", "tiny5duo", "armenianCondensed", "typewriter"];
+export const LATIN_FONT_IDS = ["montserrat", "oswald", "mono", "comfortaa", "playfair", "script"];
+export const FONT_SAMPLE = "«Բարև, ո՞նց ես։ Ե՛կ երգենք» · Verse 1";
+export const FONT_NOTES = { webstart: "Light, regular, bold and black faces; italic uses browser synthesis.", kelvinch: "Real regular, bold, italic and bold italic faces; intermediate weights use the closest face.", bainsley: "Real regular, bold, italic and bold italic faces; intermediate weights use the closest face.", openGost: "Type B v0.7 ships Regular only. Bold and italic use browser synthesis.", tiny5duo: "Variable weight with separate regular and italic faces.", armenianCondensed: "Real regular, semibold, bold and extra bold faces. Italic uses browser synthesis; English uses Noto Sans.", typewriter: "Original regular typewriter face; bold and italic use browser synthesis.", mardoto: "Saved-project font: regular, bold, black and italic faces.", armenianMono: "Saved-project font: regular and bold faces.", handjet: "Saved-project font with variable weight." };
 export const positionOf = (cue, style) => ({ x: cue.x ?? style.x, y: cue.y ?? style.y });
 export const fontOf = (cue, style) => FONT_FAMILIES[cue.font ?? style.font] || FONT_FAMILIES.sans;
 export const fontSpec = (cue, style, size) => `${(cue.italic ?? style.italic) ? "italic " : ""}${cue.weight ?? style.weight ?? 800} ${size}px ${fontOf(cue, style)}`;

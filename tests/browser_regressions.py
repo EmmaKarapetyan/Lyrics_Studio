@@ -220,12 +220,12 @@ def main():
           const video=document.getElementById('video');video.currentTime=1;
           await qa.waitForMedia(video,'seeked',()=>!video.seeking);qa.setActiveTab('style');qa.renderPreview();
           const input=document.getElementById('styleX');input.value=35;input.dispatchEvent(new Event('input',{bubbles:true}));
-          assert(qa.state().style.x===35 && qa.state().blocks[0].x===undefined && qa.state().blocks[1].x===75,'inheritance or override');
+          assert(qa.state().style.x===35 && qa.state().blocks[0].x===undefined && qa.state().blocks[1].x===undefined&&qa.state().blocks[1].y===30,'global X did not replace only X');
           const layer=document.getElementById('overlay'), node=document.getElementById('globalPositionHandle'), r=node.getBoundingClientRect();
           node.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,clientX:r.left+5,clientY:r.top+5,pointerId:6}));
           layer.dispatchEvent(new PointerEvent('pointermove',{clientX:r.left+35,clientY:r.top+20,pointerId:6}));
           layer.dispatchEvent(new PointerEvent('pointerup',{pointerId:6}));
-          assert(qa.state().style.x>35 && qa.state().blocks[1].x===75,'global drag changed cue');
+          assert(qa.state().style.x>35 && qa.state().blocks[1].x===undefined&&qa.state().blocks[1].y===undefined,'global drag did not replace coordinates');
           qa.undo();assert(qa.state().style.x===35,'drag not one undo');
           document.getElementById('styleFont').value='serif'; document.getElementById('styleFont').dispatchEvent(new Event('change',{bubbles:true}));
           await document.fonts.ready; assert(qa.state().style.font==='serif','font selection');
@@ -381,17 +381,18 @@ def main():
         test('font families, native Armenian, weight/italic and cue overrides', '''
           qa.reset([{text:'Hello Հայերեն',start:0,end:12},{text:'Override',start:0,end:12,font:'serif',weight:600,italic:false}]);
           const video=document.getElementById('video');video.currentTime=1;await qa.waitForMedia(video,'seeked',()=>!video.seeking);qa.renderPreview();
-          const select=document.getElementById('styleFont');assert(select.options.length===12,'font families missing');
+          const select=document.getElementById('styleFont');assert(select.options.length===18,'font families missing');
           for(const option of select.options){select.value=option.value;select.dispatchEvent(new Event('change',{bubbles:true}));await qa.waitForFonts();
             assert(qa.state().style.font===option.value,'font choice did not apply');}
           const weight=document.getElementById('styleWeight');weight.value=400;weight.dispatchEvent(new Event('change',{bubbles:true}));
           const italic=document.getElementById('styleItalic');italic.checked=true;italic.dispatchEvent(new Event('change',{bubbles:true}));await qa.waitForFonts();
           const {fontSpec}=await import('/caption-layout.js');
           assert(fontSpec(qa.state().blocks[0],qa.state().style,36).startsWith('italic 400'),'global font style not inherited');
-          assert(qa.state().blocks[0].weight===undefined&&qa.state().blocks[1].weight===600,'default weight replaced a custom weight');
-          assert(fontSpec(qa.state().blocks[1],qa.state().style,36).startsWith('600'),'custom font weight changed');
+          assert(qa.state().blocks.every(b=>b.weight===undefined),'global weight missed a custom line');
+          assert(fontSpec(qa.state().blocks[1],qa.state().style,36).startsWith('italic 400'),'global slant/weight missed custom line');
           qa.selectBlock(1,false);const localWeight=document.getElementById('cueWeight');localWeight.value='600';localWeight.dispatchEvent(new Event('change',{bubbles:true}));await qa.waitForFonts();
-          assert(fontSpec(qa.state().blocks[1],qa.state().style,36).startsWith('600'),'cue override changed');
+          assert(fontSpec(qa.state().blocks[1],qa.state().style,36).startsWith('italic 600'),'local weight did not preserve global italic');
+          const localFont=document.getElementById('cueFont');localFont.value='serif';localFont.dispatchEvent(new Event('change',{bubbles:true}));const localSlant=document.getElementById('cueItalic');localSlant.value='false';localSlant.dispatchEvent(new Event('change',{bubbles:true}));
           const restored=qa.sanitizeBlocks(JSON.parse(JSON.stringify(qa.state().blocks)));
           assert(restored[1].weight===600&&restored[1].italic===false&&restored[1].font==='serif','font override persistence');
           qa.selectBlock(1,false);document.getElementById('useGlobal').click();
@@ -413,7 +414,7 @@ def main():
           handle.dispatchEvent(new PointerEvent('pointerup',{pointerId:22}));
           assert(Math.abs(handle.getBoundingClientRect().x-h.x-30)<1,'global drag handle did not follow pointer');
           assert(qa.state().style.x>before.style.x&&qa.state().style.y<before.style.y,'global handle did not change global controls');
-          assert(qa.state().blocks[0].x===5&&qa.state().blocks[0].y===5&&qa.state().blocks[0].font==='script','global drag changed override');
+          assert(qa.state().blocks[0].x===undefined&&qa.state().blocks[0].y===undefined&&qa.state().blocks[0].font==='script','global drag did not limit replacement to position');
           qa.undo();assert(qa.state().style.x===before.style.x,'global handle drag not one undo');
           document.getElementById('useSelectedGlobalPosition').click();
           assert(qa.state().blocks[0].x===undefined&&qa.state().blocks[0].y===undefined&&qa.state().blocks[0].font==='script','position reset cleared font');
@@ -464,7 +465,7 @@ def main():
           const font=document.getElementById('styleFont');font.value='serif';font.dispatchEvent(new Event('change',{bubbles:true}));await qa.waitForFonts();
           assert(video.currentTime===1&&!document.querySelector('#overlay .subtitle-overlay'),'style edit changed playhead or added false caption');
           assert(!document.getElementById('gapNotice').classList.contains('hidden'),'gap explanation missing');
-          assert(document.getElementById('styleSwatch').textContent.includes('Հայերեն'),'global style swatch missing');
+          assert(document.getElementById('styleSwatch').textContent.includes('Բարև')&&document.getElementById('styleSwatch').textContent.includes('Verse 1'),'global style swatch missing');
           document.getElementById('previewSelected').click();await qa.waitForMedia(video,'seeked',()=>!video.seeking);qa.renderPreview();
           assert(video.currentTime===3.5&&video.paused&&document.querySelector('#overlay .subtitle-overlay'),'explicit selected-line preview failed');
         ''')
@@ -474,9 +475,9 @@ def main():
           document.getElementById('styleSize').focus();
         ''')
         keys('#styleSize','\ue009a\ue000180\ue004')
-        test('C4-LS04 global invalid size clamps on real Tab and keeps overrides', '''
+        test('C4-LS04 global invalid size clamps on real Tab and replaces only size overrides', '''
           assert(document.getElementById('styleSize').value==='120'&&document.getElementById('styleSize').validity.valid,'global size still invalid after Tab');
-          assert(qa.state().style.size===120&&qa.state().blocks[0].size===64,'default size overwrote local size');
+          assert(qa.state().style.size===120&&qa.state().blocks[0].size===undefined&&qa.state().blocks[0].font==='script','global size did not replace only size');
           qa.setActiveTab('selected');document.getElementById('editSize').focus();
         ''')
         keys('#editSize','\ue009a\ue000999\ue004')
@@ -526,26 +527,21 @@ def main():
           slider.value=0;slider.dispatchEvent(new Event('input',{bubbles:true}));document.getElementById('previewMute').click();assert(!video.muted&&Math.abs(video.volume-.83)<.001,'restore from zero lost volume');
           document.getElementById('previewMute').click();slider.value=32;slider.dispatchEvent(new Event('input',{bubbles:true}));assert(!video.muted&&Math.abs(video.volume-.32)<.001,'dragging slider while muted did not restore sound');
         ''')
-        test('104-LS07 default weight preserves overrides until explicit undoable Apply', '''
-          qa.reset([{text:'First English',start:0,end:4,weight:800,font:'serif',x:25,y:30,size:48,italic:true},{text:'Երկրորդ տող',start:0,end:4,weight:600,font:'sans',x:65,y:65},{text:'Third',start:4,end:8}],{style:{weight:800},manualDraft:[{text:'Draft',start:0,end:2,weight:600}]});
-          const video=document.getElementById('video');video.currentTime=1;await qa.waitForMedia(video,'seeked',()=>!video.seeking);qa.setActiveTab('style');
-          const before=qa.state();const input=document.getElementById('styleWeight');input.value='400';input.dispatchEvent(new Event('change',{bubbles:true}));await qa.waitForFonts();qa.renderPreview();
-          assert(qa.state().style.weight===400&&qa.state().blocks[0].weight===800&&qa.state().blocks[1].weight===600&&qa.state().manualDraft[0].weight===600,'default weight replaced overrides');
-          assert([...document.querySelectorAll('#overlay .subtitle-overlay')].map(n=>getComputedStyle(n).fontWeight).sort().join(',')==='600,800','custom rendered weights changed');
-          await qa.autosave(true);let saved=JSON.parse(localStorage.getItem(qa.STORAGE_KEY));assert(saved.style.weight===400&&saved.blocks[1].weight===600&&saved.manualDraft[0].weight===600,'saved defaults lost overrides');
-          qa.undo();assert(qa.state().style.weight===800&&qa.state().blocks[1].weight===600,'default weight Undo lost custom weights');qa.redo();
-          video.currentTime=5;await qa.waitForMedia(video,'seeked',()=>!video.seeking);qa.renderPreview();assert(getComputedStyle(document.querySelector('#overlay .subtitle-overlay')).fontWeight==='400','inheriting cue missed default weight');
-          video.currentTime=1;await qa.waitForMedia(video,'seeked',()=>!video.seeking);
-          document.getElementById('applyWeightAll').click();await qa.waitForFonts();qa.renderPreview();
-          assert(qa.state().blocks.every(b=>b.weight===undefined)&&qa.state().manualDraft[0].weight===undefined,'explicit Apply missed an override');
-          assert([...document.querySelectorAll('#overlay .subtitle-overlay')].every(n=>getComputedStyle(n).fontWeight==='400'),'first two rendered weights unchanged');
-          const {fontSpec}=await import('/caption-layout.js');assert(qa.state().blocks.every(b=>/^(italic )?400 /.test(fontSpec(b,qa.state().style,36))),'export font weight differs');
-          assert(qa.state().blocks[0].font==='serif'&&qa.state().blocks[0].x===25&&qa.state().blocks[0].size===48&&qa.state().blocks[0].italic===true,'global weight changed unrelated styles');
-          await qa.autosave(true);saved=JSON.parse(localStorage.getItem(qa.STORAGE_KEY));assert(saved.style.weight===400&&saved.blocks.every(b=>b.weight===undefined),'saved weight inconsistent');
-          qa.undo();assert(qa.state().style.weight===400&&qa.state().blocks[0].weight===800&&qa.state().blocks[1].weight===600&&qa.state().manualDraft[0].weight===600,'Apply Undo did not restore overrides');qa.redo();
-          video.currentTime=5;await qa.waitForMedia(video,'seeked',()=>!video.seeking);qa.renderPreview();assert(getComputedStyle(document.querySelector('#overlay .subtitle-overlay')).fontWeight==='400','later line missed weight update');
-          qa.selectBlock(0,true);const local=document.getElementById('cueWeight');local.value='600';local.dispatchEvent(new Event('change',{bubbles:true}));await qa.waitForFonts();
-          document.getElementById('applyWeightAll').click();await qa.waitForFonts();assert(qa.state().blocks.every(b=>b.weight===undefined)&&qa.state().style.weight===400,'reapply current global weight failed');
+        test('077-LS15 every global property replaces matching overrides, stays local otherwise and supports Undo', '''
+          const video=document.getElementById('video');video.currentTime=1;await qa.waitForMedia(video,'seeked',()=>!video.seeking);
+          const changes=[['font','styleFont','kelvinch','change'],['weight','styleWeight',400,'change'],['italic','styleItalic',true,'change'],['size','styleSize',45,'input'],['y','styleY',70,'input'],['x','styleX',30,'input'],['color','styleColor','#00ff00','input'],['outlineWidth','styleOutlineWidth',3,'input'],['outline','styleOutline','#123456','input'],['box','styleBox',true,'change'],['boxColor','styleBoxColor','#112233','input'],['boxOpacity','styleBoxOpacity',.6,'input']];
+          for(const [key,id,value,event] of changes){
+            qa.reset([{text:'First custom',start:0,end:4,font:'typewriter',weight:600,italic:false,size:57,x:25,y:30},{text:'Overlap',start:0,end:4},{text:'Later',start:5,end:8}],{manualDraft:[{text:'Draft',start:0,end:2,font:'typewriter',weight:600,italic:false,size:57,x:25,y:30}]});qa.setActiveTab('style');
+            if(key==='outline'){const width=document.getElementById('styleOutlineWidth');width.value=3;width.dispatchEvent(new Event('input',{bubbles:true}));}
+            if(['boxColor','boxOpacity'].includes(key)){const box=document.getElementById('styleBox');box.checked=true;box.dispatchEvent(new Event('change',{bubbles:true}));}
+            const before=qa.state(),input=document.getElementById(id);assert(!input.disabled,'global test control unavailable: '+key);if(input.type==='checkbox')input.checked=value;else input.value=value;input.dispatchEvent(new Event(event,{bubbles:true}));await qa.waitForFonts();
+            const after=qa.state();assert(after.style[key]===value&&after.blocks.every(b=>b[key]===undefined)&&after.manualDraft[0][key]===undefined,'global property missed first/overlap/later/draft: '+key);
+            for(const group of ['blocks','manualDraft'])for(let i=0;i<before[group].length;i++){const a={...before[group][i]},b={...after[group][i]};delete a[key];delete b[key];assert(JSON.stringify(a)===JSON.stringify(b),'global '+key+' reset an unrelated property');}
+            qa.undo();assert(JSON.stringify(qa.state())===JSON.stringify(before),'Undo did not restore global and local '+key);qa.redo();assert(qa.state().style[key]===value&&qa.state().blocks[0][key]===undefined,'Redo missed '+key);
+          }
+          qa.reset([{text:'Local weight',start:0,end:4}],{style:{weight:400}});qa.setActiveTab('selected');const local=document.getElementById('cueWeight');local.value='600';local.dispatchEvent(new Event('change',{bubbles:true}));assert(qa.state().blocks[0].weight===600&&qa.state().style.weight===400,'Selected Line edit was not local');
+          qa.setActiveTab('style');const input=document.getElementById('styleWeight');input.value='800';input.dispatchEvent(new Event('change',{bubbles:true}));assert(qa.state().blocks[0].weight===undefined,'later global edit skipped new local override');
+          await qa.autosave(true);const saved=JSON.parse(localStorage.getItem(qa.STORAGE_KEY));assert(saved.style.weight===800&&saved.blocks[0].weight===undefined,'global replacement not persisted');
         ''')
         test('Fullscreen preserves caption proportions, wrapping and export geometry', '''
           qa.reset([{text:'English caption near the wrapping boundary with more words',start:0,end:12},{text:'Հայերեն տեքստ և երկրորդ տող',start:0,end:12}],{style:{size:40,box:true,outlineWidth:2,y:86}});
@@ -576,28 +572,34 @@ def main():
           assert(before.fullscreen.left>before.mute.left,'fullscreen not next to volume');
           assert(button.querySelector('svg')&&document.getElementById('previewPlay').querySelector('svg')&&button.getAttribute('aria-label')==='Mute preview','reference icons or accessible labels missing');
           document.getElementById('previewMore').click();assert(!document.getElementById('previewMenu').hidden&&document.getElementById('previewMore').getAttribute('aria-expanded')==='true','player options do not open');
-          const speed=document.getElementById('previewSpeed');speed.value='0.75';speed.dispatchEvent(new Event('change',{bubbles:true}));assert(video.playbackRate===.75,'player speed does not apply');
-          speed.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));assert(document.getElementById('previewMenu').hidden&&document.activeElement.id==='previewMore','player menu Escape does not close and return focus');video.playbackRate=1;
+          const speed=document.querySelector('#previewMenu [data-rate=\"0.75\"]');speed.click();assert(video.playbackRate===.75&&document.getElementById('previewMore').textContent==='0.75×','speed label does not reflect rate');document.getElementById('previewMore').click();
+          document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));assert(document.getElementById('previewMenu').hidden&&document.activeElement.id==='previewMore','player menu Escape does not close and return focus');video.playbackRate=1;
         ''')
-        test('Native Armenian fonts have distinct rendered glyphs and selectable samples', '''
-          qa.reset([{text:'Հայերեն տեքստ',start:0,end:12,font:'script',weight:600,x:25,size:48}]);qa.setActiveTab('style');
-          const {ARMENIAN_FONT_IDS,FONT_FAMILIES,fontSpec}=await import('/caption-layout.js');
-          assert(ARMENIAN_FONT_IDS.length===6,'native Armenian choices missing');
-          const select=document.getElementById('styleFont');assert(select.querySelector('optgroup').label.includes('Armenian'),'Armenian fonts are not first');
-          assert(select.querySelectorAll('optgroup')[1].label.includes('fallback'),'Latin fallback is not labeled');
-          await Promise.all(ARMENIAN_FONT_IDS.map(id=>document.fonts.load(fontSpec({font:id,weight:400,italic:false},qa.state().style,64),'Հայերեն տեքստ')));
-          const canvas=document.createElement('canvas');canvas.width=1100;canvas.height=150;const ctx=canvas.getContext('2d'),hashes=[];
-          for(const id of ARMENIAN_FONT_IDS){ctx.clearRect(0,0,1100,150);ctx.font=fontSpec({font:id,weight:400,italic:false},qa.state().style,64);ctx.fillStyle='#fff';ctx.fillText('Հայերեն տեքստ',10,100);
-            const pixels=ctx.getImageData(0,0,1100,150).data;let hash=2166136261;for(let i=3;i<pixels.length;i+=4){hash=Math.imul(hash^pixels[i],16777619)>>>0;}hashes.push(hash);}
-          assert(new Set(hashes).size===ARMENIAN_FONT_IDS.length,'Armenian fonts render as shared fallback glyphs');
-          document.getElementById('armenianFontSamples').open=true;await new Promise(r=>setTimeout(r,30));
-          const samples=document.querySelectorAll('#armenianFontSampleList [data-font]');assert(samples.length===6,'font comparison samples missing');
-          document.querySelector('#armenianFontSampleList [data-font="handjet"]').click();await qa.waitForFonts();
-          assert(qa.state().style.font==='handjet'&&document.getElementById('styleFont').value==='handjet','sample selection does not apply font');
-          assert(qa.state().blocks[0].font==='script'&&!document.getElementById('fontOverrideNotice').classList.contains('hidden'),'custom font warning missing');
-          document.getElementById('applyFontAll').click();await qa.waitForFonts();assert(qa.state().blocks[0].font===undefined&&qa.state().blocks[0].weight===600&&qa.state().blocks[0].x===25&&qa.state().blocks[0].size===48,'apply font changed other style groups');
-          qa.undo();assert(qa.state().blocks[0].font==='script','apply font to all is not undoable');
-          const restored=qa.sanitizeBlocks(ARMENIAN_FONT_IDS.map(font=>({text:'Հայերեն',start:0,end:1,font})));assert(restored.every((cue,i)=>cue.font===ARMENIAN_FONT_IDS[i]),'new font IDs do not survive project import');
+        test('077 Armenian font picker, real glyphs, native variants and saved legacy families', '''
+          qa.reset([{text:'«Բարև, ո՞նց ես։ Ե՛կ երգենք» · Verse 1',start:0,end:12,font:'script',weight:600,x:25,size:48}]);qa.setActiveTab('style');
+          const {ARMENIAN_FONT_IDS,FONT_FAMILIES,fontSpec,FONT_SAMPLE}=await import('/caption-layout.js');
+          assert(ARMENIAN_FONT_IDS.join(',')==='webstart,kelvinch,bainsley,openGost,tiny5duo,armenianCondensed,typewriter','requested Armenian choices missing');
+          const select=document.getElementById('styleFont'),groups=select.querySelectorAll('optgroup');assert(groups[0].querySelectorAll('option').length===7&&groups[1].querySelectorAll('option').length===6&&groups[2].hidden,'visible/Latin/legacy grouping wrong');
+          for(const weight of [400,600,800])for(const italic of [false,true])await Promise.all(ARMENIAN_FONT_IDS.map(font=>document.fonts.load(fontSpec({font,weight,italic},qa.state().style,64),FONT_SAMPLE)));
+          const canvas=document.createElement('canvas');canvas.width=1500;canvas.height=150;const ctx=canvas.getContext('2d'),hashes=[],armenianHashes=[],armenianOnly=[...FONT_SAMPLE].filter(c=>c.codePointAt(0)>=0x530&&c.codePointAt(0)<=0x58f).join('');
+          const raster=text=>{ctx.clearRect(0,0,1500,150);ctx.fillText(text,10,100);const pixels=ctx.getImageData(0,0,1500,150).data;let hash=2166136261;for(let i=3;i<pixels.length;i+=4)hash=Math.imul(hash^pixels[i],16777619)>>>0;return hash;};
+          for(const id of ARMENIAN_FONT_IDS){ctx.font=fontSpec({font:id,weight:400,italic:false},qa.state().style,64);ctx.fillStyle='#fff';hashes.push(raster(FONT_SAMPLE));armenianHashes.push(raster(armenianOnly));}
+          assert(new Set(hashes).size===7,'Armenian choices silently share fallback glyphs');
+          assert(new Set(armenianHashes).size===7,'different Latin faces disguised a shared Armenian fallback');
+          document.getElementById('armenianFontSamples').open=true;await new Promise(r=>setTimeout(r,30));const samples=document.querySelectorAll('#armenianFontSampleList [data-font]');assert(samples.length===7&&[...samples].every(button=>button.querySelector('span').textContent===FONT_SAMPLE),'comparison does not use required text');
+          document.querySelector('#armenianFontSampleList [data-font="tiny5duo"]').click();await qa.waitForFonts();assert(qa.state().style.font==='tiny5duo'&&qa.state().blocks[0].font===undefined&&qa.state().blocks[0].weight===600&&qa.state().blocks[0].x===25&&qa.state().blocks[0].size===48,'sample selection did not apply only font globally');
+          qa.undo();assert(qa.state().blocks[0].font==='script','font selection Undo lost override');
+          for(const font of ['sans','serif','mardoto','armenianMono','handjet']){qa.reset([{text:FONT_SAMPLE,start:0,end:12,font}],{style:{font}});assert(document.getElementById('styleFont').value===font&&document.getElementById('cueFont').value===font,'legacy saved font not represented');await qa.waitForFonts();assert(qa.sanitizeBlocks(qa.state().blocks)[0].font===font,'legacy font dropped on import');}
+          qa.reset([{text:FONT_SAMPLE,start:0,end:12}],{style:{size:36}});assert(qa.state().style.font==='sans','pre-picker project changed its original default font');
+          const condensed=[...document.fonts].filter(face=>face.family.replaceAll('"','')==='Studio Armenian Condensed');assert(condensed.length===4&&condensed.every(face=>face.unicodeRange.includes('530-58F')),'condensed face can steal English glyphs');
+          await document.fonts.load(fontSpec({font:'sans',weight:400,italic:false},qa.state().style,64),'Verse 1');const latinRaster=font=>{ctx.clearRect(0,0,1500,150);ctx.font=fontSpec({font,weight:400,italic:false},qa.state().style,64);ctx.fillText('Verse 1',10,100);return canvas.toDataURL();};assert(latinRaster('armenianCondensed')===latinRaster('sans'),'condensed English does not use existing Latin sans fallback');
+        ''')
+        test('077-LS14 speed and volume flyouts never cover bottom-right captions', '''
+          qa.reset([{text:'Երկու',start:0,end:12,x:95,y:95}]);qa.setActiveTab('selected');const video=document.getElementById('video');video.currentTime=1;await qa.waitForMedia(video,'seeked',()=>!video.seeking);await qa.waitForFonts();qa.renderPreview();document.getElementById('previewShell').scrollIntoView({block:'center'});
+          const node=document.querySelector('#overlay .subtitle-overlay'),r=node.getBoundingClientRect(),picture=document.getElementById('videoWrap').getBoundingClientRect(),timeline=document.querySelector('.timeline-panel').getBoundingClientRect().top+scrollY;
+          document.getElementById('previewMore').click();const menu=document.getElementById('previewMenu').getBoundingClientRect();assert(menu.top>=picture.bottom&&menu.right<=innerWidth&&menu.left>=0,'speed menu covers picture or overflows');assert(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)===node,'speed menu hides caption');
+          document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));document.getElementById('previewMute').focus();const volume=document.querySelector('.preview-volume-popover').getBoundingClientRect();assert(volume.top>=picture.bottom,'volume popup covers picture');assert(Math.abs(document.querySelector('.timeline-panel').getBoundingClientRect().top+scrollY-timeline)<1,'flyout shifted timeline');document.getElementById('previewMore').focus();
+          await document.getElementById('fullscreen').onclick();await new Promise(r=>setTimeout(r,100));document.getElementById('previewMore').click();const fullMenu=document.getElementById('previewMenu').getBoundingClientRect(),fullPicture=document.getElementById('videoWrap').getBoundingClientRect();assert(fullMenu.top>=fullPicture.bottom&&fullMenu.bottom<=innerHeight&&fullMenu.left>=0,'fullscreen speed menu clipped or covered picture');for(const item of document.querySelectorAll('#previewMenu button')){const r=item.getBoundingClientRect();assert(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)===item,'fullscreen speed option unreachable');}document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));await document.getElementById('fullscreen').onclick();
         ''')
         test('LS-03 actual canvas recording retains opening and overlap captions', '''
           // Fixed synthetic VP8/Opus fixture: color changes and a beep, no user media.
@@ -715,7 +717,9 @@ def main():
         ''')
         if args.mp4:
             test('full MP4 conversion with original audio and sampled caption boundary', '''
-              qa.reset([{text:'OPEN',start:0,end:.1},{text:'BETA',start:.5,end:1.4},{text:'ALPHA',start:.55,end:1.45}]);
+              qa.reset([{text:'OPEN',start:0,end:.1,font:'typewriter',weight:600,size:57,italic:false,x:25,y:20},{text:'BETA',start:.5,end:1.4,font:'handjet'},{text:'ALPHA',start:.55,end:1.45,font:'mardoto'}]);
+              for(const [id,value] of [['styleFont','kelvinch'],['styleWeight','400'],['styleSize','45'],['styleY','70']]){const input=document.getElementById(id);input.value=value;input.dispatchEvent(new Event(['styleFont','styleWeight'].includes(id)?'change':'input',{bubbles:true}));}const italic=document.getElementById('styleItalic');italic.checked=true;italic.dispatchEvent(new Event('change',{bubbles:true}));await qa.waitForFonts();
+              assert(qa.state().blocks.every(cue=>['font','weight','size','italic','y'].every(key=>cue[key]===undefined))&&qa.state().blocks[0].x===25,'global export style did not replace exactly requested overrides');
               const captured=qa.captureExport();
               await document.getElementById('exportVideo').onclick({preventDefault(){},stopPropagation(){}});
               const result=captured.get();captured.restore();
@@ -732,14 +736,16 @@ def main():
                 const pixels=ctx.getImageData(0,0,320,180).data;let white=0;
                 for(let i=0;i<pixels.length;i+=4)if(pixels[i]>180&&pixels[i+1]>180&&pixels[i+2]>180)white++;
                 assert(caption ? white>10 : white<5,'wrong MP4 caption at '+time+'s: '+white);
+                if(time===.6){const expected=document.createElement('canvas');expected.width=320;expected.height=180;const ectx=expected.getContext('2d');qa.drawCaptions(ectx,qa.state().blocks.filter(cue=>cue.start<=time&&cue.end>time),320,180,qa.captionReferenceHeight());const raster=ectx.getImageData(0,0,320,180).data;let intersection=0,union=0;for(let i=0;i<raster.length;i+=4){const a=raster[i]>180&&raster[i+1]>180&&raster[i+2]>180&&raster[i+3]>180,b=pixels[i]>180&&pixels[i+1]>180&&pixels[i+2]>180;if(a&&b)intersection++;if(a||b)union++;}assert(intersection/union>.6,'MP4 glyphs/geometry differ from globally styled preview');}
+
               }
               const decoded=await new AudioContext().decodeAudioData(await result.blob.arrayBuffer());
               assert(decoded.length>1000 && decoded.getChannelData(0).some(v=>Math.abs(v)>.01),'original audio missing');
             ''')
         if args.mp4:
             test('Native Armenian font choices all appear in the encoded MP4', '''
-              const video=document.getElementById('video'),fonts=['mardoto','armenianMono','typewriter','handjet'];
-              qa.reset(fonts.map(font=>({text:'Հայերեն տեքստ',font,start:0,end:video.duration})),{style:{weight:600}});
+              const {ARMENIAN_FONT_IDS:fonts,FONT_SAMPLE}=await import('/caption-layout.js');const video=document.getElementById('video');
+              qa.reset(fonts.map(font=>({text:FONT_SAMPLE,font,start:0,end:video.duration})),{style:{weight:600}});
               const captured=qa.captureExport();await document.getElementById('exportVideo').onclick({preventDefault(){},stopPropagation(){}});
               const result=captured.get();captured.restore();assert(result,'native Armenian font export failed');
               await fetch('/armenian-fonts-export.mp4',{method:'POST',body:result.blob});

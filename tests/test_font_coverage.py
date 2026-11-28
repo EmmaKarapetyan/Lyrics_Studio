@@ -36,8 +36,8 @@ def codepoints(path):
 
 class ArmenianCoverage(unittest.TestCase):
     def test_native_families_have_armenian_letters(self):
-        alphabet = set(range(0x531,0x557)) | set(range(0x561,0x587)) | {0x587,0x589}
-        patterns = ['NotoSansArmenian.ttf','NotoSerifArmenian.ttf','Mardoto-*.ttf','DejaVuSansMono*.ttf','Handjet.ttf','TT2020StyleE-Regular.ttf']
+        alphabet = set(range(0x531,0x557)) | set(range(0x561,0x587)) | {0x587,0x589,0x55b,0x55e}
+        patterns = ['NotoSansArmenian.ttf','NotoSerifArmenian.ttf','Mardoto-*.ttf','DejaVuSansMono*.ttf','Handjet.ttf','TT2020StyleE-Regular.ttf','Webstart-*.ttf','Kelvinch-*.otf','Bainsley_*.otf','OpenGOSTtypeB-Regular.ttf','Tiny5Duo*.ttf','NotoSansArmenian-Condensed*.ttf']
         for pattern in patterns:
             files = list((ROOT/'fonts').glob(pattern))
             self.assertTrue(files, pattern)

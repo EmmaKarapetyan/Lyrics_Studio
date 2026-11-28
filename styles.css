@@ -1378,3 +1378,38 @@ body.tapping .float-undo {
   .right-panel .tab-button { font-size: 11px; padding: 8px 7px; }
   .right-panel .compact { min-height: 36px; }
 }
+
+/* Both flyouts open below the picture, inside the transport/stage-tools area. */
+.preview-menu { top: calc(100% + 3px); bottom: auto; display: flex; gap: 3px; min-width: 0; width: max-content; max-width: calc(100vw - 60px); padding: 6px; }
+.preview-menu button { padding: 6px; min-height: 28px; font-size: 11px; color: #fff; background: transparent; white-space: nowrap; }
+.preview-menu button[aria-checked=true] { background: #3b4964; }
+.preview-menu button:focus-visible { outline: 2px solid #ffdc87; }
+.preview-volume-popover { top: calc(100% + 3px); bottom: auto; }
+.preview-transport #previewMore { width: 52px; min-width: 52px; max-width: 52px; flex-basis: 52px; font-size: 12px; padding: 4px; }
+.preview-shell:fullscreen .preview-menu, .preview-shell.fullscreen-fallback .preview-menu,
+.preview-shell:fullscreen .preview-volume-popover, .preview-shell.fullscreen-fallback .preview-volume-popover { top: 0; bottom: auto; right: calc(100% + 4px); }
+@media (max-width:420px) {
+  .preview-control-row { gap: 2px; }
+  .preview-transport .timecode { font-size: 12px; }
+  .preview-transport #previewMore { width: 48px; min-width: 48px; max-width: 48px; flex-basis: 48px; }
+}
+
+@font-face { font-family: "Studio Webstart"; src: url("fonts/Webstart-Light.ttf") format("truetype"); font-weight: 300; font-style: normal; font-display: swap; }
+@font-face { font-family: "Studio Webstart"; src: url("fonts/Webstart-Regular.ttf") format("truetype"); font-weight: 400; font-style: normal; font-display: swap; }
+@font-face { font-family: "Studio Webstart"; src: url("fonts/Webstart-Bold.ttf") format("truetype"); font-weight: 700; font-style: normal; font-display: swap; }
+@font-face { font-family: "Studio Webstart"; src: url("fonts/Webstart-Black.ttf") format("truetype"); font-weight: 900; font-style: normal; font-display: swap; }
+@font-face { font-family: "Studio Kelvinch"; src: url("fonts/Kelvinch-Roman.otf") format("opentype"); font-weight: 400; font-style: normal; font-display: swap; }
+@font-face { font-family: "Studio Kelvinch"; src: url("fonts/Kelvinch-Italic.otf") format("opentype"); font-weight: 400; font-style: italic; font-display: swap; }
+@font-face { font-family: "Studio Kelvinch"; src: url("fonts/Kelvinch-Bold.otf") format("opentype"); font-weight: 700; font-style: normal; font-display: swap; }
+@font-face { font-family: "Studio Kelvinch"; src: url("fonts/Kelvinch-BoldItalic.otf") format("opentype"); font-weight: 700; font-style: italic; font-display: swap; }
+@font-face { font-family: "Studio Bainsley"; src: url("fonts/Bainsley_Roman.otf") format("opentype"); font-weight: 400; font-style: normal; font-display: swap; }
+@font-face { font-family: "Studio Bainsley"; src: url("fonts/Bainsley_Italic.otf") format("opentype"); font-weight: 400; font-style: italic; font-display: swap; }
+@font-face { font-family: "Studio Bainsley"; src: url("fonts/Bainsley_Bold.otf") format("opentype"); font-weight: 700; font-style: normal; font-display: swap; }
+@font-face { font-family: "Studio Bainsley"; src: url("fonts/Bainsley_Bold_Italic.otf") format("opentype"); font-weight: 700; font-style: italic; font-display: swap; }
+@font-face { font-family: "Studio OpenGOST"; src: url("fonts/OpenGOSTtypeB-Regular.ttf") format("truetype"); font-weight: 400; font-style: normal; font-display: swap; }
+@font-face { font-family: "Studio Tiny5 Duo"; src: url("fonts/Tiny5Duo[BLED,JITT,ROND,wdth,wght].ttf") format("truetype"); font-weight: 100 900; font-style: normal; font-display: swap; }
+@font-face { font-family: "Studio Tiny5 Duo"; src: url("fonts/Tiny5Duo-Italic[BLED,JITT,ROND,wdth,wght].ttf") format("truetype"); font-weight: 100 900; font-style: italic; font-display: swap; }
+@font-face { font-family: "Studio Armenian Condensed"; src: url("fonts/NotoSansArmenian-Condensed.ttf") format("truetype"); font-weight: 400; font-style: normal; font-display: swap; unicode-range: U+0530-058F,U+FB13-FB17; }
+@font-face { font-family: "Studio Armenian Condensed"; src: url("fonts/NotoSansArmenian-CondensedSemiBold.ttf") format("truetype"); font-weight: 600; font-style: normal; font-display: swap; unicode-range: U+0530-058F,U+FB13-FB17; }
+@font-face { font-family: "Studio Armenian Condensed"; src: url("fonts/NotoSansArmenian-CondensedBold.ttf") format("truetype"); font-weight: 700; font-style: normal; font-display: swap; unicode-range: U+0530-058F,U+FB13-FB17; }
+@font-face { font-family: "Studio Armenian Condensed"; src: url("fonts/NotoSansArmenian-CondensedExtraBold.ttf") format("truetype"); font-weight: 800; font-style: normal; font-display: swap; unicode-range: U+0530-058F,U+FB13-FB17; }

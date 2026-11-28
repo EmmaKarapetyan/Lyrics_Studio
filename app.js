@@ -9,7 +9,7 @@ import { encodeFrames } from "./frame-encoder.js";
 // - video export: frames and captions share explicit timestamps through WebCodecs;
 //   FFmpeg compiled to WebAssembly adds the original audio and writes the MP4
 
-import { captionLayouts, assignLanes, overlaps, laneConflicts, resolveLanes, positionOf, fontOf, fontSpec, FONT_FAMILIES, FONT_NAMES, ARMENIAN_FONT_IDS, FONT_NOTES } from "./caption-layout.js";
+import { captionLayouts, assignLanes, overlaps, laneConflicts, resolveLanes, positionOf, fontOf, fontSpec, FONT_FAMILIES, FONT_NAMES, ARMENIAN_FONT_IDS, LATIN_FONT_IDS, FONT_SAMPLE, FONT_NOTES } from "./caption-layout.js";
 import { tokenizeLines, ctcAlign, lineConfidence } from "./align.js";
 
 const STORAGE_KEY = sessionKey(location.pathname);
@@ -37,7 +37,7 @@ let inlineCaptionHeight = 0, fullscreenTransition = false, lastAudibleVolume = 1
 let projectRevision = 0, aiBusy = false, exportController = null, linePlaybackEnd = null;
 let savedMediaName = ""; // file name from a restored session or project, shown as a reminder
 let manualDraft = [], manualSelected = -1;
-const style = { x: 50, y: 86, font: "sans", weight: 800, italic: false, size: 36, color: "#ffffff", outline: "#000000", outlineWidth: 0, box: false, boxColor: "#000000", boxOpacity: 0.35 };
+const style = { x: 50, y: 86, font: "webstart", weight: 800, italic: false, size: 36, color: "#ffffff", outline: "#000000", outlineWidth: 0, box: false, boxColor: "#000000", boxOpacity: 0.35 };
 const DEFAULT_STYLE = Object.freeze({ ...style });
 
 const $ = id => document.getElementById(id);
@@ -606,7 +606,7 @@ function updateStyleFeedback() {
   }
   $("fontAvailabilityHint").textContent = FONT_NOTES[style.font] || "";
   const overrides = blocks.filter(cue => cue.font !== undefined).length;
-  $("fontOverrideNotice").textContent = `${overrides} line${overrides === 1 ? " keeps its" : "s keep their"} own font. Apply font to all lines to replace those overrides.`;
+  $("fontOverrideNotice").textContent = `${overrides} line${overrides === 1 ? " has its" : "s have their"} own font. Changing the global font replaces those choices.`;
   $("fontOverrideNotice").classList.toggle("hidden", overrides === 0);
   $("armenianFontSampleList").querySelectorAll("[data-font]").forEach(button => button.setAttribute("aria-pressed", String(button.dataset.font === style.font)));
   const swatch = $("styleSwatch");
@@ -724,10 +724,11 @@ overlay.onpointermove = e => {
     if (Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY) < 3) return;
     drag.moved = true; pushUndo(drag.undo);
   }
-  const r = getMediaBounds(), target = drag.global ? style : blocks[drag.index];
-  target.x = Math.min(95, Math.max(5, drag.x + (e.clientX - drag.startX) / r.width * 100));
-  target.y = Math.min(95, Math.max(5, drag.y + (e.clientY - drag.startY) / r.height * 100));
-  if (drag.global) syncStyleInputs();
+  const r = getMediaBounds(), position = {
+    x: Math.min(95, Math.max(5, drag.x + (e.clientX - drag.startX) / r.width * 100)),
+    y: Math.min(95, Math.max(5, drag.y + (e.clientY - drag.startY) / r.height * 100)) };
+  if (drag.global) { applyGlobalStyle(Object.fromEntries(Object.entries(position).filter(([key, value]) => style[key] !== value))); syncStyleInputs(); }
+  else Object.assign(blocks[drag.index], position);
   renderPreview(); renderInspector();
 };
 overlay.onpointerup = overlay.onpointercancel = () => { if (drag?.type === "position") { drag = null; autosave(); } };
@@ -743,9 +744,9 @@ $("globalPositionHandle").onkeydown = e => {
   if (exportController || !["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key)) return;
   e.preventDefault(); e.stopPropagation(); pushUndo();
   const amount = e.shiftKey ? 5 : 1;
-  if (["ArrowLeft", "ArrowRight"].includes(e.key)) style.x = Math.max(5, Math.min(95, style.x + (e.key === "ArrowRight" ? amount : -amount)));
-  else style.y = Math.max(5, Math.min(95, style.y + (e.key === "ArrowDown" ? amount : -amount)));
-  syncStyleInputs(); renderPreview();
+  if (["ArrowLeft", "ArrowRight"].includes(e.key)) applyGlobalStyle({ x: Math.max(5, Math.min(95, style.x + (e.key === "ArrowRight" ? amount : -amount))) });
+  else applyGlobalStyle({ y: Math.max(5, Math.min(95, style.y + (e.key === "ArrowDown" ? amount : -amount))) });
+  syncStyleInputs(); renderPreview(); renderInspector();
 };
 
 
@@ -1665,13 +1666,24 @@ $("previewMore").onclick = () => {
   const open = $("previewMenu").hidden;
   $("previewMenu").hidden = !open;
   $("previewMore").setAttribute("aria-expanded", String(open));
-  if (open) $("previewSpeed").focus();
+  if (open) $("previewMenu").querySelector('[aria-checked="true"]')?.focus();
 };
 function closePreviewMenu() { $("previewMenu").hidden = true; $("previewMore").setAttribute("aria-expanded", "false"); }
 document.addEventListener("pointerdown", e => { if (!e.target.closest(".preview-more")) closePreviewMenu(); });
-$("previewMenu").onkeydown = e => { if (e.key === "Escape") { e.stopPropagation(); closePreviewMenu(); $("previewMore").focus(); } };
-$("previewSpeed").onchange = e => { video.playbackRate = Number(e.target.value); };
-video.addEventListener("ratechange", () => { $("previewSpeed").value = String(video.playbackRate); });
+$("previewMenu").onkeydown = e => {
+  if (e.key === "Escape") { e.stopPropagation(); closePreviewMenu(); $("previewMore").focus(); }
+  if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"].includes(e.key)) {
+    e.preventDefault(); e.stopPropagation(); const items = [...$("previewMenu").querySelectorAll("button")], index = items.indexOf(document.activeElement);
+    const next = e.key === "Home" ? 0 : e.key === "End" ? items.length - 1 : (index + (["ArrowRight", "ArrowDown"].includes(e.key) ? 1 : -1) + items.length) % items.length; items[next].focus();
+  }
+};
+$("previewMenu").querySelectorAll("[data-rate]").forEach(button => { button.onclick = () => { video.playbackRate = Number(button.dataset.rate); updatePlaybackRate(); closePreviewMenu(); $("previewMore").focus(); }; });
+function updatePlaybackRate() {
+  $("previewMore").textContent = `${video.playbackRate}×`;
+  $("previewMore").setAttribute("aria-label", `Playback speed ${video.playbackRate} times`);
+  $("previewMenu").querySelectorAll("[data-rate]").forEach(button => button.setAttribute("aria-checked", String(Number(button.dataset.rate) === video.playbackRate)));
+}
+video.addEventListener("ratechange", updatePlaybackRate);
 $("previewSelected").onclick = () => { if (blocks[selected] && mediaFile) { video.pause(); selectBlock(selected, true); } };
 video.addEventListener("volumechange", updatePlayhead);
 video.addEventListener("pause", renderPreview);
@@ -1820,10 +1832,11 @@ $("cancelExport").onclick = () => {
 // Global style
 // ---------------------------------------------------------------------------
 
-// Global defaults preserve cue overrides. Explicit Apply actions replace one style group.
+// Global edits replace only the matching local property, including draft cues.
 function fontOptions() {
   const option = id => `<option value="${id}">${FONT_NAMES[id]}</option>`;
-  return `<optgroup label="Armenian — native letterforms">${ARMENIAN_FONT_IDS.map(option).join("")}</optgroup><optgroup label="Latin fonts — shared Armenian fallback">${Object.keys(FONT_NAMES).filter(id => !ARMENIAN_FONT_IDS.includes(id)).map(option).join("")}</optgroup>`;
+  const legacy = Object.keys(FONT_NAMES).filter(id => !ARMENIAN_FONT_IDS.includes(id) && !LATIN_FONT_IDS.includes(id));
+  return `<optgroup label="Armenian — native letterforms">${ARMENIAN_FONT_IDS.map(option).join("")}</optgroup><optgroup label="Latin fonts — shared Armenian fallback">${LATIN_FONT_IDS.map(option).join("")}</optgroup><optgroup label="Saved project fonts" hidden>${legacy.map(option).join("")}</optgroup>`;
 }
 $("armenianFontSamples").addEventListener("toggle", () => {
   if (!$("armenianFontSamples").open || $("armenianFontSampleList").childElementCount) return;
@@ -1831,7 +1844,7 @@ $("armenianFontSamples").addEventListener("toggle", () => {
     const button = document.createElement("button"), title = document.createElement("strong"), sample = document.createElement("span");
     button.type = "button"; button.className = "font-choice"; button.dataset.font = id;
     button.setAttribute("aria-pressed", String(style.font === id));
-    title.textContent = FONT_NAMES[id]; sample.textContent = "Հայերեն տեքստ · AaBb";
+    title.textContent = FONT_NAMES[id]; sample.textContent = FONT_SAMPLE;
     sample.style.font = fontSpec({ font: id, weight: 400, italic: false }, style, 28);
     button.append(title, sample); $("armenianFontSampleList").appendChild(button);
     button.onclick = () => { $("styleFont").value = id; setStyle({ font: id }, button); styleEditTarget = null; };
@@ -1853,11 +1866,16 @@ $("stylePanel").addEventListener("focusout", () => { styleEditTarget = null; });
 
 function setStyle(changes, target) {
   beginStyleEdit(target);
-  Object.assign(style, changes);
+  applyGlobalStyle(changes);
   updateStyleControls();
   if ("font" in changes || "weight" in changes || "italic" in changes) refreshFonts();
   renderPreview();
   renderInspector();
+}
+
+function applyGlobalStyle(changes) {
+  Object.assign(style, changes);
+  for (const cue of [...blocks, ...manualDraft]) for (const key of Object.keys(changes)) delete cue[key];
 }
 
 [["styleSize", "size"], ["styleOutlineWidth", "outlineWidth"], ["styleXNumber", "x"], ["styleYNumber", "y"]].forEach(([id, key]) => {
@@ -1867,7 +1885,7 @@ function setStyle(changes, target) {
 });
 $("applyFontAll").onclick = () => { pushUndo(); [...blocks, ...manualDraft].forEach(cue => delete cue.font); renderPreview(); renderInspector(); refreshFonts(); status("Every line now uses the selected global font. Undo restores individual fonts."); };
 $("applyWeightAll").onclick = () => { styleEditTarget = null; pushUndo(); [...blocks, ...manualDraft].forEach(cue => delete cue.weight); renderPreview(); renderInspector(); refreshFonts(); status(`Every line now uses weight ${style.weight}. Undo restores individual weights.`); };
-$("applySizeAll").onclick = () => { pushUndo(); blocks.forEach(b => delete b.size); renderPreview(); renderInspector(); status(`All lines now inherit the default size ${style.size}. Undo restores custom sizes.`); };
+$("applySizeAll").onclick = () => { pushUndo(); [...blocks, ...manualDraft].forEach(b => delete b.size); renderPreview(); renderInspector(); status(`All lines now inherit the global size ${style.size}. Undo restores custom sizes.`); };
 $("centerGlobalPosition").onclick = e => { setStyle({ x: 50, y: 50 }, e.currentTarget); syncStyleInputs(); };
 $("useSelectedGlobalPosition").onclick = () => { if (blocks[selected]) resetCueStyle(blocks[selected], ["x", "y"]); };
 
@@ -1924,6 +1942,8 @@ function syncStyleInputs() {
 function applyStyle(source) {
   Object.assign(style, DEFAULT_STYLE);
   if (!source || typeof source !== "object") { syncStyleInputs(); return; }
+  // Older project files predate the font picker and used the original sans face.
+  if (!("font" in source)) style.font = "sans";
   for (const key of Object.keys(style)) {
     const value = source[key];
     if (typeof value !== typeof style[key]) continue;
