@@ -26,6 +26,7 @@ const AUDIO_EXPORT_WIDTH = 1920, AUDIO_EXPORT_HEIGHT = 1080;
 // start and end are in seconds; x and y are the centre of the text in % of the video frame.
 let blocks = [];
 const renderedCaptionSizes = new Map();
+const overflowingCaptions = new Set();
 let selected = -1;
 // While the video seeks to a line the user picked, keep that line selected instead of
 // the one that happens to be under the playhead during the seek.
@@ -99,7 +100,7 @@ function sanitizeBlocks(list) {
     }
     clampBlock(b);
     if (b.size !== undefined) b.size = Math.min(160, Math.max(12, b.size));
-    if (b.width !== undefined) b.width = Math.min(100, Math.max(20, b.width));
+    if (b.width !== undefined) b.width = Math.min(100, Math.max(1, b.width));
     if (source.font in FONT_FAMILIES) b.font = source.font;
     if ([400, 600, 800].includes(source.weight)) b.weight = source.weight;
     if (typeof source.italic === "boolean") b.italic = source.italic;
@@ -240,6 +241,7 @@ function loadMedia(file) {
     vocalsFile = null;
     $("vocals").value = "";
   }
+  sourceFrameRate = null;
   mediaFile = file;
   savedMediaName = file.name;
   if (mediaUrl) URL.revokeObjectURL(mediaUrl);
@@ -600,9 +602,7 @@ function updateStyleFeedback() {
   if ($("resetCueFont")) $("resetCueFont").disabled = Boolean(exportController) || !b || !["font", "weight", "italic"].some(key => b[key] !== undefined);
   if ($("selectedFitInfo") && b) {
     const rendered = renderedCaptionSizes.get(b.id), saved = b.size ?? style.size;
-    $("selectedFitInfo").textContent = rendered !== undefined && Math.abs(rendered - saved) > .1
-      ? `Saved size ${saved} px · currently fitted to ${rendered.toFixed(1)} px. Saved size is kept.`
-      : `Saved size ${saved} px${rendered === undefined ? " · no active caption at this time" : ""}.`;
+    $("selectedFitInfo").textContent = `Saved size ${saved} px${rendered === undefined ? " · no active caption at this time" : ""}.` + (overflowingCaptions.has(b.id) ? " Text is clipped. Increase width, reduce size, move inward or shorten the caption." : "");
   }
   $("fontAvailabilityHint").textContent = FONT_NOTES[style.font] || "";
   const overrides = blocks.filter(cue => cue.font !== undefined).length;
@@ -648,10 +648,12 @@ function renderPreview() {
   if (key === shownKey) return;
   shownKey = key;
   overlay.replaceChildren();
+  overlay.style.clipPath = `inset(${bounds.top - wrap.top}px ${Math.max(0, wrap.right - bounds.left - bounds.width)}px ${Math.max(0, wrap.bottom - bounds.top - bounds.height)}px ${bounds.left - wrap.left}px)`;
   const layouts = captionLayouts(measureContext, active, style, bounds.width, bounds.height, captionScale);
   renderedCaptionSizes.clear(); layouts.forEach(layout => renderedCaptionSizes.set(layout.cue.id, layout.size / captionScale));
+  overflowingCaptions.clear(); layouts.filter(layout => layout.overflow).forEach(layout => overflowingCaptions.add(layout.cue.id));
   updateStyleFeedback();
-  $("layoutNotice").classList.toggle("hidden", !layouts.some(layout => layout.dense));
+  $("layoutNotice").classList.toggle("hidden", !overflowingCaptions.size);
   for (const layout of layouts) {
     const node = document.createElement("div"), b = layout.cue;
     node.className = "subtitle-overlay" + (blocks[selected] === b ? " selected" : "");
@@ -660,7 +662,7 @@ function renderPreview() {
     Object.assign(node.style, {
       left: `${bounds.left - wrap.left + layout.x}px`, top: `${bounds.top - wrap.top + layout.y}px`,
       font: `${fontSpec(b, style, layout.size)}` , lineHeight: "1.2", width: `${layout.boxWidth}px`, maxWidth: "none",
-      padding: `${layout.padY}px ${layout.padX}px`, color: style.color,
+      padding: `${layout.padY}px ${layout.padX}px`, height: `${layout.boxHeight}px`, overflow: "hidden", color: style.color,
       whiteSpace: "pre", textShadow: "none", borderRadius: "0",
       webkitTextStroke: `${style.outlineWidth * 2 * captionScale}px ${style.outline}`, paintOrder: "stroke fill",
       background: style.box ? `rgba(${hexToRgb(style.boxColor)}, ${style.boxOpacity})` : "transparent"
@@ -1046,15 +1048,15 @@ function renderInspector() {
       <label style="margin-top:12px"><span>Font <span id="fontScope" class="scope-badge"></span></span><select id="cueFont"><option value="">Use global</option>${fontOptions()}</select></label>
       <div class="editor-row"><label>Weight<select id="cueWeight"><option value="">Use global</option><option value="400">Regular</option><option value="600">Semibold</option><option value="800">Extra bold</option></select></label><label>Slant<select id="cueItalic"><option value="">Use global</option><option value="false">Upright</option><option value="true">Italic</option></select></label></div>
       <div class="section-actions"><button type="button" class="ghost compact" id="resetCueFont">Use global font style</button></div>
-      <div class="editor-row"><label><span>Size (12–160 px) <span id="sizeScope" class="scope-badge"></span></span><input id="editSize" type="number" min="12" max="160" value="${b.size ?? style.size}"></label><label>Line width (%)<input id="editWidth" type="number" min="20" max="100" value="${b.width ?? 80}"></label></div>
+      <div class="editor-row"><label><span>Size (12–160 px) <span id="sizeScope" class="scope-badge"></span></span><input id="editSize" type="number" min="12" max="160" value="${b.size ?? style.size}"></label><label>Box width (%)<input id="editWidth" type="number" min="1" max="100" value="${b.width ?? 80}"></label></div>
       <div id="selectedFitInfo" class="hint"></div>
       <div class="section-actions"><button type="button" class="ghost compact" id="resetCueSize">Use global size</button></div>
-      <details class="editor-help"><summary>Style help</summary><p>Inherited values follow Global style. Dragging this caption or choosing local settings creates an override for this line. Reset position, font or size independently; fitted text may render smaller than its saved size.</p></details>
+      <details class="editor-help"><summary>Style help</summary><p>Inherited values follow Global style. Dragging this caption or choosing local settings creates an override for this line. Reset position, font or size independently. Box width is 1–100% of the picture, including padding. Wrapping increases height without changing font size. Content outside the box or picture is clipped; increase width, reduce size, move inward or shorten the text. Captions at the same point overlap, with later cues in front.</p></details>
     </section>
     <div class="editor-footer"><button type="button" class="ghost compact" id="useGlobal">Reset position &amp; font</button><button type="button" class="danger compact" id="deleteSelected">Delete line</button></div>`;
   $("editText").oninput = e => { b.text = e.target.value; renderPreview(); renderBlocks(); renderTimeline(); };
   bindBoundedNumber($("editSize"), { min: 12, max: 160, get: () => b.size ?? style.size, apply: value => { b.size = value; renderPreview(); updateStyleFeedback(); } });
-  bindBoundedNumber($("editWidth"), { min: 20, max: 100, get: () => b.width ?? 80, apply: value => { b.width = value; renderPreview(); } });
+  bindBoundedNumber($("editWidth"), { min: 1, max: 100, get: () => b.width ?? 80, apply: value => { b.width = value; renderPreview(); } });
   bindTimeField($("editStart"), b, "start");
   bindTimeField($("editEnd"), b, "end");
   $("setStart").onclick = () => { pushUndo(); editCueTiming(b, { start: video.currentTime }, null, true); };
@@ -1669,7 +1671,7 @@ $("previewMore").onclick = () => {
   if (open) $("previewMenu").querySelector('[aria-checked="true"]')?.focus();
 };
 function closePreviewMenu() { $("previewMenu").hidden = true; $("previewMore").setAttribute("aria-expanded", "false"); }
-document.addEventListener("pointerdown", e => { if (!e.target.closest(".preview-more")) closePreviewMenu(); });
+document.addEventListener("pointerdown", e => { if (!e.target.closest(".preview-more, #previewMenu")) closePreviewMenu(); });
 $("previewMenu").onkeydown = e => {
   if (e.key === "Escape") { e.stopPropagation(); closePreviewMenu(); $("previewMore").focus(); }
   if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"].includes(e.key)) {
@@ -1795,12 +1797,19 @@ $("fullscreen").onclick = async () => {
     else wrap.classList.add("fullscreen-fallback");
   } catch { wrap.classList.toggle("fullscreen-fallback"); }
   finally { fullscreenTransition = false; }
-  shownKey = ""; renderPreview();
+  updateFullscreenControl(); shownKey = ""; renderPreview();
 };
-document.addEventListener("fullscreenchange", () => { shownKey = ""; renderPreview(); });
+function updateFullscreenControl() {
+  const expanded = document.fullscreenElement === $("previewShell") || $("previewShell").classList.contains("fullscreen-fallback");
+  $("fullscreen").dataset.expanded = String(expanded);
+  $("fullscreen").title = expanded ? "Exit fullscreen" : "Enter fullscreen";
+  $("fullscreen").setAttribute("aria-label", $("fullscreen").title);
+  $("fullscreen").setAttribute("aria-pressed", String(expanded));
+}
+document.addEventListener("fullscreenchange", () => { updateFullscreenControl(); shownKey = ""; renderPreview(); });
 window.addEventListener("keydown", e => {
   if (exportController) return;
-  if (e.key === "Escape") { $("previewShell").classList.remove("fullscreen-fallback"); renderPreview(); }
+  if (e.key === "Escape") { $("previewShell").classList.remove("fullscreen-fallback"); updateFullscreenControl(); renderPreview(); }
 });
 new ResizeObserver(() => { shownKey = ""; renderPreview(); }).observe($("videoWrap"));
 
@@ -2018,6 +2027,9 @@ async function loadFFmpeg() {
 function drawCaptions(ctx, cues, vw, vh, previewHeight) {
   const scale = vh / previewHeight;
   for (const l of captionLayouts(ctx, cues, style, vw, vh, scale)) {
+    ctx.save();
+    ctx.beginPath(); ctx.rect(0, 0, vw, vh); ctx.clip();
+    ctx.beginPath(); ctx.rect(l.x - l.boxWidth / 2, l.y - l.boxHeight / 2, l.boxWidth, l.boxHeight); ctx.clip();
     ctx.font = fontSpec(l.cue, style, l.size);
     ctx.textAlign = "center"; ctx.textBaseline = "middle";
     if (style.box) {
@@ -2032,6 +2044,7 @@ function drawCaptions(ctx, cues, vw, vh, previewHeight) {
       }
       ctx.fillStyle = style.color; ctx.fillText(line, l.x, y);
     });
+    ctx.restore();
   }
 }
 
@@ -2066,20 +2079,24 @@ async function waitForFonts() {
   await document.fonts.ready;
 }
 
-// Render frames on an explicit 30 fps clock, including time zero. Seeking never edits saved cues.
-async function recordCanvasVideo(canvas, ctx, vw, vh, signal) {
+// Render frames on the selected rational frame clock, including time zero. Seeking never edits saved cues.
+async function recordCanvasVideo(canvas, ctx, vw, vh, signal, frameRate = { num: 30, den: 1 }) {
   const originalTime = video.currentTime;
   const previewHeight = captionReferenceHeight();
   const total = video.duration;
   if (!Number.isFinite(total) || total <= 0) throw Error("The media duration is unavailable. Reopen the source file.");
   video.pause(); linePlaybackEnd = null;
   try {
-    return await encodeFrames({ width: vw, height: vh, duration: total, signal,
+    return await encodeFrames({ width: vw, height: vh, duration: total, signal, frameRate,
       draw: async time => {
         signal.throwIfAborted();
         if (video.videoWidth) {
-          if (Math.abs(video.currentTime - time) > .000001) {
-            video.currentTime = time;
+          // Sample inside the frame interval. Seeking to a repeating fraction such
+          // as 2/30 can round just before the source frame's timestamp in Chromium.
+          // Captions and encoded timestamps still use the interval's exact start.
+          const sampleTime = Math.min(total - .000001, time + .5 * frameRate.den / frameRate.num);
+          if (Math.abs(video.currentTime - sampleTime) > .000001) {
+            video.currentTime = sampleTime;
             await waitForMedia(video, "seeked", () => !video.seeking, signal);
           }
           await waitForMedia(video, "loadeddata", () => video.readyState >= 2, signal);
@@ -2102,6 +2119,17 @@ async function recordCanvasVideo(canvas, ctx, vw, vh, signal) {
   } finally { video.pause(); video.currentTime = originalTime; }
 }
 
+let sourceFrameRate = null;
+function updateExportDetails() {
+  const width = Math.ceil((video.videoWidth || AUDIO_EXPORT_WIDTH) / 2) * 2;
+  const height = Math.ceil((video.videoHeight || AUDIO_EXPORT_HEIGHT) / 2) * 2;
+  const choice = $("exportFps").value;
+  const rate = choice === "source" ? (video.videoWidth ? sourceFrameRate : 30) : Number(choice);
+  $("exportDetails").textContent = `${width}×${height} · ${rate ? `${Number(rate.toFixed(3))} fps` : "source FPS checked before rendering"}`;
+}
+$("exportFps").onchange = updateExportDetails;
+video.addEventListener("loadedmetadata", updateExportDetails);
+
 $("exportVideo").onclick = async event => {
   event.preventDefault();
   event.stopPropagation();
@@ -2116,6 +2144,7 @@ $("exportVideo").onclick = async event => {
   setExportLocked(true);
   exportBtn.disabled = true;
   const wasMuted = video.muted;
+  let exportEncoder = null;
   try {
     await waitForMedia(video, "loadedmetadata", () => video.readyState >= 1, signal);
     await withAbort(waitForFonts(), signal);
@@ -2123,7 +2152,29 @@ $("exportVideo").onclick = async event => {
     // A song without video becomes a 1920×1080 video with the lyrics on black.
     const vw = Math.ceil((video.videoWidth || AUDIO_EXPORT_WIDTH) / 2) * 2;
     const vh = Math.ceil((video.videoHeight || AUDIO_EXPORT_HEIGHT) / 2) * 2;
-    status(`Preparing a ${vw}×${vh} video. Frames are rendered at exact source times. Keep this tab open until the download starts.`, 0);
+    status("Loading the MP4 converter...", 0);
+    const enc = await withAbort(loadFFmpeg(), signal);
+    exportEncoder = enc;
+    signal.throwIfAborted();
+    const inputName = "lyrics-render.ivf", sourceName = "original-media", outputName = "subtitled-video.mp4";
+    await enc.writeFile(sourceName, new Uint8Array(await exportFile.arrayBuffer()));
+    let frameRate = { num: Number($("exportFps").value) || 30, den: 1 };
+    if ($("exportFps").value === "source" && video.videoWidth) {
+      status("Checking source frame rate...", 0);
+      try { await enc.deleteFile("source-probe.json"); } catch { /* No previous probe. */ }
+      const code = await enc.ffprobe(["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=avg_frame_rate,r_frame_rate", "-of", "json", sourceName, "-o", "source-probe.json"]);
+      // Pinned core 0.12.10 leaves ret at -1 after a successful ffprobe call.
+      // Require fresh, valid probe data as well; never reuse an earlier source's rate.
+      if (code !== 0 && code !== -1) throw Error("Could not check source FPS. Choose 30 or 60 fps in export settings.");
+      const info = JSON.parse(await enc.readFile("source-probe.json", "utf8"));
+      await enc.deleteFile("source-probe.json");
+      const stream = info.streams?.[0];
+      const rate = [stream?.avg_frame_rate, stream?.r_frame_rate].map(value => String(value).split("/").map(Number)).find(([num, den]) => num > 0 && den > 0 && num / den >= 1 && num / den <= 240);
+      if (!rate) throw Error("Source FPS is unavailable or unsupported. Choose 30 or 60 fps in export settings.");
+      frameRate = { num: rate[0], den: rate[1] };
+      sourceFrameRate = frameRate.num / frameRate.den; updateExportDetails();
+    }
+    status(`Preparing a ${vw}×${vh} video. ${(frameRate.num / frameRate.den).toFixed(3).replace(/\.?0+$/, "")} fps. Keep this frame rate for smooth motion. Keep this tab open until the download starts.`, 0);
     const canvas = document.createElement("canvas");
     canvas.width = vw;
     canvas.height = vh;
@@ -2132,16 +2183,11 @@ $("exportVideo").onclick = async event => {
 
     // Audio is added from the immutable source file after timestamped frame rendering.
     video.muted = true;
-    const { blob } = await recordCanvasVideo(canvas, ctx, vw, vh, signal);
+    const { blob } = await recordCanvasVideo(canvas, ctx, vw, vh, signal, frameRate);
     video.muted = wasMuted;
 
-    status("Loading the MP4 converter...", 72);
-    const enc = await withAbort(loadFFmpeg(), signal);
     signal.throwIfAborted();
-    const inputName = "lyrics-render.ivf";
-    const sourceName = "original-media", outputName = "subtitled-video.mp4";
     await enc.writeFile(inputName, new Uint8Array(await blob.arrayBuffer()));
-    await enc.writeFile(sourceName, new Uint8Array(await exportFile.arrayBuffer()));
     // Timestamped picture frames and audio from the original source share time zero.
     const inputs = ["-y", "-i", inputName, "-i", sourceName, "-map", "0:v:0", "-map", "1:a:0?"]; // -y: overwrite leftovers
     const output = ["-c:a", "aac", "-b:a", "256k", "-t", String(video.duration), "-movflags", "+faststart", outputName];
@@ -2157,10 +2203,7 @@ $("exportVideo").onclick = async event => {
     const data = await enc.readFile(outputName);
     const fileName = `${baseName(exportFile.name)} - lyrics.mp4`;
     downloadFile(new Blob([data], { type: "video/mp4" }), fileName, "video/mp4");
-    await enc.deleteFile(inputName);
-    await enc.deleteFile(sourceName);
-    await enc.deleteFile(outputName);
-    status(`Done! "${fileName}" (${vw}×${vh}) was saved to your downloads.`, 100);
+    status(`Done! "${fileName}" (${vw}×${vh}, ${(frameRate.num / frameRate.den).toFixed(3).replace(/\.?0+$/, "")} fps) was saved to your downloads.`, 100);
     video.currentTime = 0;
   } catch (err) {
     if (signal.aborted) { status("Export cancelled. Your project is ready to edit.", 0); return; }
@@ -2168,6 +2211,11 @@ $("exportVideo").onclick = async event => {
     status(`Export error: ${err?.message || err}`, 0);
     alert(`Export failed: ${err?.message || err}`);
   } finally {
+    if (exportEncoder && !signal.aborted) {
+      for (const name of ["lyrics-render.ivf", "original-media", "subtitled-video.mp4", "source-probe.json"]) {
+        try { await exportEncoder.deleteFile(name); } catch { /* Failed exports may not create every file. */ }
+      }
+    }
     video.muted = wasMuted;
     exportController = null;
     setExportLocked(false);
@@ -2470,3 +2518,24 @@ restoreSession();
 updateRecoveryControls();
 renderAll();
 updateUndoButtons();
+
+const editorScroller = document.querySelector(".tab-panel-body");
+let scrollInsetPending = false;
+function updateEditorScrollInset() {
+  scrollInsetPending = false;
+  const contentHeight = [...editorScroller.children].reduce((total, child) => total + (getComputedStyle(child).display === "none" ? 0 : child.getBoundingClientRect().height), 0) - (editorScroller.dataset.overflow === "true" ? 56 : 0);
+  editorScroller.dataset.overflow = String(contentHeight > editorScroller.clientHeight + 1);
+}
+function scheduleEditorScrollInset() {
+  if (!scrollInsetPending) { scrollInsetPending = true; requestAnimationFrame(updateEditorScrollInset); }
+}
+const editorResizeObserver = new ResizeObserver(scheduleEditorScrollInset);
+[editorScroller, ...editorScroller.children].forEach(element => editorResizeObserver.observe(element));
+editorScroller.addEventListener("focusin", event => {
+  updateEditorScrollInset();
+  if (editorScroller.dataset.overflow !== "true") return;
+  requestAnimationFrame(() => {
+    const bottom = event.target.getBoundingClientRect().bottom, limit = editorScroller.getBoundingClientRect().bottom - 56;
+    if (bottom > limit) editorScroller.scrollTop += bottom - limit;
+  });
+});

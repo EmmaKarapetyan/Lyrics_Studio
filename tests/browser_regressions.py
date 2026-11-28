@@ -176,12 +176,12 @@ def main():
           await qa.waitForMedia(video,'seeked',()=>!video.seeking); qa.renderPreview();
           const nodes=[...document.querySelectorAll('#overlay .subtitle-overlay')];
           assert(nodes.length===2,'not all simultaneous captions visible');
-          assert(nodes[0].style.top!==nodes[1].style.top,'captions not stacked');
+          assert(nodes[0].style.top===nodes[1].style.top,'intentional overlap displaced');
           const {captionLayouts}=await import('/caption-layout.js');
           const canvas=document.createElement('canvas'); const ctx=canvas.getContext('2d');
           const bounds=document.getElementById('videoWrap').getBoundingClientRect();
           const layouts=captionLayouts(ctx,qa.state().blocks,qa.state().style,bounds.width,bounds.height);
-          assert(layouts.length===2 && layouts[0].y!==layouts[1].y,'canvas overlap');
+          assert(layouts.length===2 && layouts[0].y===layouts[1].y,'canvas overlap displaced');
           video.currentTime=4.2; await qa.waitForMedia(video,'seeked',()=>!video.seeking); qa.renderPreview();
           assert(document.querySelectorAll('#overlay .subtitle-overlay').length===1,'half-open boundary');
         ''')
@@ -368,14 +368,12 @@ def main():
           await qa.waitForMedia(video,'seeked',()=>!video.seeking);document.getElementById('addBlock').click();
           const cue=qa.state().blocks[0];assert(cue.start===11 && cue.end===12,'near-end cue moved backward');
         ''')
-        test('QAV2-08 dense Armenian/English captions reflow without overprinting', '''
+        test('LS17 dense captions preserve explicit overlap and size', '''
           const {captionLayouts}=await import('/caption-layout.js');
           const cues=qa.sanitizeBlocks(['One large caption','Երկրորդ տող','Three large caption'].map(text=>({text,start:0,end:2,size:160,x:50,y:86})));
           const before=JSON.stringify(cues);const canvas=document.createElement('canvas');const ctx=canvas.getContext('2d');
           const layouts=captionLayouts(ctx,cues,{...qa.state().style,size:160,box:true},180,320);
-          assert(layouts.length===3&&layouts.every(l=>l.dense),'dense layout not used');
-          layouts.forEach((a,i)=>{assert(a.y-a.boxHeight/2>=6.4-.001&&a.y+a.boxHeight/2<=313.6+.001,'dense caption outside picture');
-            layouts.slice(i+1).forEach(b=>assert(Math.abs(a.y-b.y)>=(a.boxHeight+b.boxHeight)/2,'dense captions overprint'));});
+          assert(layouts.length===3&&layouts.every(l=>l.size===160&&l.x===90&&l.y===.86*320&&l.overflow),'dense captions were resized or displaced');
           assert(JSON.stringify(cues)===before,'dense layout changed saved style');
         ''')
         test('font families, native Armenian, weight/italic and cue overrides', '''
@@ -453,7 +451,7 @@ def main():
           qa.reset([{text:'English',start:0,end:4},{text:'Հայերեն',start:2,end:8}],{style:{size:52,y:95,box:true}});
           video.currentTime=3;await qa.waitForMedia(video,'seeked',()=>!video.seeking);qa.renderPreview();
           document.getElementById('videoWrap').scrollIntoView({block:'center'});
-          for(node of document.querySelectorAll('#overlay .subtitle-overlay')){r=node.getBoundingClientRect();assert(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)===node,'bottom caption covered');}
+          for(node of document.querySelectorAll('#overlay .subtitle-overlay')){r=node.getBoundingClientRect();assert(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)?.classList.contains('subtitle-overlay'),'bottom caption intercepted by controls');}
           document.getElementById('previewPlay').click();assert(!video.paused,'external play failed');document.getElementById('previewPlay').click();assert(video.paused,'external pause failed');
           await document.getElementById('fullscreen').onclick();
           const shell=document.fullscreenElement||document.querySelector('.fullscreen-fallback');assert(shell.contains(document.querySelector('.preview-transport'))&&shell.contains(document.getElementById('overlay')),'fullscreen lost toolbar/captions');
@@ -484,7 +482,7 @@ def main():
         test('C4-LS04 saved/fitted size and explicit apply-to-all are clear and undoable', '''
           assert(document.getElementById('editSize').value==='160'&&document.getElementById('editSize').validity.valid,'selected size still invalid after Tab');
           assert(qa.state().blocks[0].size===160&&document.getElementById('sizeScope').textContent==='Custom','custom size scope wrong');
-          assert(document.getElementById('selectedFitInfo').textContent.includes('Saved size 160')&&document.getElementById('selectedFitInfo').textContent.includes('fitted'),'saved/fitted sizes not distinguished');
+          assert(document.getElementById('selectedFitInfo').textContent.includes('Saved size 160')&&!document.getElementById('selectedFitInfo').textContent.includes('fitted'),'saved/fitted sizes not distinguished');
           qa.setActiveTab('style');document.getElementById('applySizeAll').click();assert(qa.state().blocks.every(b=>b.size===undefined),'apply default to all did not reset overrides');
           qa.undo();assert(qa.state().blocks[0].size===160,'apply-to-all not undoable');
           qa.setActiveTab('selected');document.getElementById('resetCueSize').click();assert(qa.state().blocks[0].size===undefined&&qa.state().blocks[0].font==='script'&&qa.state().blocks[0].x===40,'size reset affected another style group');
@@ -597,7 +595,7 @@ def main():
         test('077-LS14 speed and volume flyouts never cover bottom-right captions', '''
           qa.reset([{text:'Երկու',start:0,end:12,x:95,y:95}]);qa.setActiveTab('selected');const video=document.getElementById('video');video.currentTime=1;await qa.waitForMedia(video,'seeked',()=>!video.seeking);await qa.waitForFonts();qa.renderPreview();document.getElementById('previewShell').scrollIntoView({block:'center'});
           const node=document.querySelector('#overlay .subtitle-overlay'),r=node.getBoundingClientRect(),picture=document.getElementById('videoWrap').getBoundingClientRect(),timeline=document.querySelector('.timeline-panel').getBoundingClientRect().top+scrollY;
-          document.getElementById('previewMore').click();const menu=document.getElementById('previewMenu').getBoundingClientRect();assert(menu.top>=picture.bottom&&menu.right<=innerWidth&&menu.left>=0,'speed menu covers picture or overflows');assert(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)===node,'speed menu hides caption');
+          document.getElementById('previewMore').click();const menu=document.getElementById('previewMenu').getBoundingClientRect();assert(menu.top>=picture.bottom&&menu.top>=document.getElementById('previewSeek').getBoundingClientRect().bottom&&menu.right<=innerWidth&&menu.left>=0,'speed menu covers picture/seek or overflows');assert(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)===node,'speed menu hides caption');
           document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));document.getElementById('previewMute').focus();const volume=document.querySelector('.preview-volume-popover').getBoundingClientRect();assert(volume.top>=picture.bottom,'volume popup covers picture');assert(Math.abs(document.querySelector('.timeline-panel').getBoundingClientRect().top+scrollY-timeline)<1,'flyout shifted timeline');document.getElementById('previewMore').focus();
           await document.getElementById('fullscreen').onclick();await new Promise(r=>setTimeout(r,100));document.getElementById('previewMore').click();const fullMenu=document.getElementById('previewMenu').getBoundingClientRect(),fullPicture=document.getElementById('videoWrap').getBoundingClientRect();assert(fullMenu.top>=fullPicture.bottom&&fullMenu.bottom<=innerHeight&&fullMenu.left>=0,'fullscreen speed menu clipped or covered picture');for(const item of document.querySelectorAll('#previewMenu button')){const r=item.getBoundingClientRect();assert(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)===item,'fullscreen speed option unreachable');}document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));await document.getElementById('fullscreen').onclick();
         ''')
@@ -715,8 +713,49 @@ def main():
           document.getElementById('cancelExport').click();await job;restore();
           assert(!button.disabled && !document.getElementById('media').disabled,'cancel did not unlock');
         ''')
+        request('POST',f'/session/{session}/goog/cdp/execute',{'cmd':'Emulation.setDeviceMetricsOverride','params':{'width':1363,'height':640,'deviceScaleFactor':1,'mobile':False}})
+        test('55-LS19 short desktop menu separation, icon states and internal trailing scroll', '''
+          const next=()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+          qa.reset(Array.from({length:30},(_,i)=>({text:'Caption '+i,start:0,end:2})));qa.setActiveTab('style');await next();
+          document.getElementById('previewShell').scrollIntoView({block:'center'});await next();
+          const timeline=document.querySelector('.timeline-panel'),top=timeline.getBoundingClientRect().top+scrollY,seek=document.getElementById('previewSeek').getBoundingClientRect();
+          document.getElementById('previewMore').click();const menu=document.getElementById('previewMenu').getBoundingClientRect();
+          assert(menu.top>=seek.bottom&&menu.top>=document.getElementById('videoWrap').getBoundingClientRect().bottom,'speed menu overlaps seek or picture');
+          for(const item of document.querySelectorAll('#previewMenu button')){const r=item.getBoundingClientRect();assert(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)===item,'short-screen menu option unreachable');}
+          document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));assert(document.activeElement.id==='previewMore','menu lost return focus');
+          assert(Math.abs(timeline.getBoundingClientRect().top+scrollY-top)<1,'menu moved timeline');
+          const mute=document.getElementById('previewMute'),r=mute.getBoundingClientRect();mute.click();assert(mute.getBoundingClientRect().width===r.width&&mute.getBoundingClientRect().height===r.height,'mute changed size');
+          assert(getComputedStyle(mute.querySelector(mute.getAttribute('aria-pressed')==='true'?'.volume-off':'.volume-on')).display!=='none','wrong volume icon');mute.click();
+          const full=document.getElementById('fullscreen');await full.onclick();await next();assert(full.title==='Exit fullscreen'&&getComputedStyle(full.querySelector('.fullscreen-exit')).display!=='none','missing exit fullscreen icon');
+          if(document.fullscreenElement)await document.exitFullscreen();else window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));await next();
+          assert(full.title==='Enter fullscreen'&&getComputedStyle(full.querySelector('.fullscreen-enter')).display!=='none','external fullscreen exit left stale icon');
+          const scroller=document.querySelector('.tab-panel-body'),card=document.querySelector('.right-panel');card.scrollIntoView({block:'start'});await next();
+          for(const tab of ['selected','style','edit','list']){
+            qa.setActiveTab(tab);await next();assert(scroller.dataset.overflow==='true','long tab has no inset '+tab);scroller.scrollTop=scroller.scrollHeight;await next();
+            const controls=[...document.querySelector('.tab-content.active').querySelectorAll('button,input,select,textarea,summary')];const last=controls.reverse().find(el=>!el.disabled&&el.getClientRects().length);last.focus({preventScroll:true});await next();
+            assert(scroller.getBoundingClientRect().bottom-last.getBoundingClientRect().bottom>=48,'last control pinned to bottom '+tab);
+          }
+          qa.reset([{text:'Short',start:0,end:2}]);qa.setActiveTab('list');await next();assert(scroller.dataset.overflow==='false','short tab has unnecessary trailing space');
+        ''')
+        screenshot=request('GET', f'/session/{session}/screenshot');(ARTIFACTS/'report55-short-desktop.png').write_bytes(base64.b64decode(screenshot))
+        request('POST',f'/session/{session}/goog/cdp/execute',{'cmd':'Emulation.clearDeviceMetricsOverride','params':{}})
+        test('55-LS16 literal box widths, fixed sizes, overflow and scaled geometry', '''
+          const {captionLayouts}=await import('/caption-layout.js'),ctx=document.createElement('canvas').getContext('2d');
+          for(const [width,height] of [[790,790*9/16],[318,318*16/9]])for(const box of [false,true])for(const text of ['Hi','Բարև English long caption '.repeat(15)])for(const percent of [1,5,20,100]){
+            const cues=[{id:'a',text,width:percent,size:36,x:50,y:50,start:0,end:2},{id:'b',text:'Foreground',width:percent,size:36,x:50,y:50,start:0,end:2}];
+            const style={...qa.state().style,box},[a,b]=captionLayouts(ctx,cues,style,width,height);
+            assert(Math.abs(a.boxWidth-width*percent/100)<.001&&a.size===36,'width or fixed size drift');
+            assert(a.x===b.x&&a.y===b.y&&a.x===width/2&&a.y===height/2,'overlap moved');
+            if(percent===100)assert(Math.abs(a.x-a.boxWidth/2)<.001&&Math.abs(a.x+a.boxWidth/2-width)<.001,'100% does not reach picture edges');
+            if(percent===1)assert(a.overflow,'tiny glyph overflow not reported');
+            const scaled=captionLayouts(ctx,cues,style,width*2,height*2,2);assert(scaled[0].size===72&&scaled[0].lines.join('|')===a.lines.join('|')&&Math.abs(scaled[0].boxWidth-a.boxWidth*2)<.001,'fullscreen/export reflowed text');
+          }
+          assert(qa.sanitizeBlocks([{text:'narrow',start:0,end:2,width:1}])[0].width===1,'small width not persisted');
+        ''')
         if args.mp4:
+            js("window.alert = message => console.log('Export alert:',message)")
             test('full MP4 conversion with original audio and sampled caption boundary', '''
+              document.getElementById('exportFps').value='30';
               qa.reset([{text:'OPEN',start:0,end:.1,font:'typewriter',weight:600,size:57,italic:false,x:25,y:20},{text:'BETA',start:.5,end:1.4,font:'handjet'},{text:'ALPHA',start:.55,end:1.45,font:'mardoto'}]);
               for(const [id,value] of [['styleFont','kelvinch'],['styleWeight','400'],['styleSize','45'],['styleY','70']]){const input=document.getElementById(id);input.value=value;input.dispatchEvent(new Event(['styleFont','styleWeight'].includes(id)?'change':'input',{bubbles:true}));}const italic=document.getElementById('styleItalic');italic.checked=true;italic.dispatchEvent(new Event('change',{bubbles:true}));await qa.waitForFonts();
               assert(qa.state().blocks.every(cue=>['font','weight','size','italic','y'].every(key=>cue[key]===undefined))&&qa.state().blocks[0].x===25,'global export style did not replace exactly requested overrides');
@@ -744,22 +783,87 @@ def main():
             ''')
         if args.mp4:
             test('Native Armenian font choices all appear in the encoded MP4', '''
-              const {ARMENIAN_FONT_IDS:fonts,FONT_SAMPLE}=await import('/caption-layout.js');const video=document.getElementById('video');
-              qa.reset(fonts.map(font=>({text:FONT_SAMPLE,font,start:0,end:video.duration})),{style:{weight:600}});
+              const {ARMENIAN_FONT_IDS:fonts,FONT_SAMPLE}=await import('/caption-layout.js');const video=document.getElementById('video'),step=video.duration/fonts.length;
+              qa.reset(fonts.map((font,i)=>({text:FONT_SAMPLE,font,start:i*step,end:(i+1)*step})),{style:{weight:600,size:24,y:60}});
               const captured=qa.captureExport();await document.getElementById('exportVideo').onclick({preventDefault(){},stopPropagation(){}});
               const result=captured.get();captured.restore();assert(result,'native Armenian font export failed');
               await fetch('/armenian-fonts-export.mp4',{method:'POST',body:result.blob});
               const output=document.createElement('video');output.muted=true;output.src=URL.createObjectURL(result.blob);await qa.waitForMedia(output,'loadeddata',()=>output.readyState>=2);
-              output.currentTime=.6;await qa.waitForMedia(output,'seeked',()=>!output.seeking);await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
-              const canvas=document.createElement('canvas');canvas.width=320;canvas.height=180;const ctx=canvas.getContext('2d');ctx.drawImage(output,0,0);
-              const {captionLayouts}=await import('/caption-layout.js');const layouts=captionLayouts(ctx,qa.state().blocks,qa.state().style,320,180,180/qa.captionReferenceHeight());
-              for(const layout of layouts){const x=Math.max(0,Math.floor(layout.x-layout.boxWidth/2)),y=Math.max(0,Math.floor(layout.y-layout.boxHeight/2));const width=Math.min(320-x,Math.ceil(layout.boxWidth)+1),height=Math.min(180-y,Math.ceil(layout.boxHeight)+1);
-                const pixels=ctx.getImageData(x,y,width,height).data;let white=0;for(let i=0;i<pixels.length;i+=4)if(pixels[i]>180&&pixels[i+1]>180&&pixels[i+2]>180)white++;
-                assert(white>3,'missing native Armenian caption: '+layout.cue.font);}
+              const canvas=document.createElement('canvas');canvas.width=320;canvas.height=180;const ctx=canvas.getContext('2d');
+              for(let i=0;i<fonts.length;i++){
+                output.currentTime=(i+.5)*step;await qa.waitForMedia(output,'seeked',()=>!output.seeking);ctx.drawImage(output,0,0);
+                const expected=document.createElement('canvas');expected.width=320;expected.height=180;const ectx=expected.getContext('2d');qa.drawCaptions(ectx,[qa.state().blocks[i]],320,180,qa.captionReferenceHeight());
+                const pixels=ctx.getImageData(0,0,320,180).data,raster=ectx.getImageData(0,0,320,180).data;let intersection=0,union=0;
+                for(let p=0;p<raster.length;p+=4){const a=raster[p]>180&&raster[p+1]>180&&raster[p+2]>180&&raster[p+3]>180,b=pixels[p]>180&&pixels[p+1]>180&&pixels[p+2]>180;if(a&&b)intersection++;if(a||b)union++;}
+                assert(intersection/union>.5,'wrong or missing encoded Armenian face: '+fonts[i]);
+              }
               URL.revokeObjectURL(output.src);output.remove();
             ''')
+            test('55-LS18 30/60 fps motion codes, frame counts, captions and audio sync in actual MP4', '''
+              const {encodeFrames}=await import('/frame-encoder.js'),enc=await qa.loadFFmpeg(),video=document.getElementById('video');
+              const wav=new Uint8Array(44+48000*2*2),header=new DataView(wav.buffer);const chars=(pos,text)=>{for(let i=0;i<text.length;i++)wav[pos+i]=text.charCodeAt(i);};
+              chars(0,'RIFF');header.setUint32(4,wav.length-8,true);chars(8,'WAVEfmt ');header.setUint32(16,16,true);header.setUint16(20,1,true);header.setUint16(22,1,true);header.setUint32(24,48000,true);header.setUint32(28,96000,true);header.setUint16(32,2,true);header.setUint16(34,16,true);chars(36,'data');header.setUint32(40,wav.length-44,true);
+              for(let i=0;i<96000;i++){const t=i/48000;header.setInt16(44+i*2,((t>=.25&&t<.35)||(t>=1.25&&t<1.35))?Math.round(Math.sin(t*880*2*Math.PI)*10000):0,true);}await enc.writeFile('motion-tone.wav',wav);
+              const canvas=document.createElement('canvas');canvas.width=320;canvas.height=180;const ctx=canvas.getContext('2d');
+              for(const fps of [30,60]){
+                const frames=await encodeFrames({width:320,height:180,duration:2,frameRate:{num:fps,den:1},signal:new AbortController().signal,progress:()=>{},draw:async time=>{
+                  const index=Math.round(time*fps);ctx.fillStyle='#203040';ctx.fillRect(0,0,320,180);
+                  for(let bit=0;bit<7;bit++){ctx.fillStyle=(index>>bit)&1?'#fff':'#000';ctx.fillRect(16+bit*30,12,22,40);}
+                  ctx.fillStyle='#e020b0';ctx.fillRect(index*2%280,70,24,22);ctx.fillStyle='#fff';ctx.font='14px monospace';ctx.fillText(time.toFixed(3)+' / '+index,16,110);return canvas;
+                }});
+                await enc.writeFile('motion.ivf',new Uint8Array(await frames.blob.arrayBuffer()));
+                assert(await enc.exec(['-y','-i','motion.ivf','-i','motion-tone.wav','-c:v','libx264','-preset','ultrafast','-crf','18','-pix_fmt','yuv420p','-c:a','aac','-t','2','motion-source.mp4'])===0,'motion fixture mux failed');
+                const source=await enc.readFile('motion-source.mp4');await fetch('/motion-'+fps+'-source.mp4',{method:'POST',body:source});
+                qa.loadMedia(new File([source],'motion-'+fps+'.mp4',{type:'video/mp4'}));await qa.waitForMedia(video,'loadeddata',()=>video.readyState>=2);
+                qa.reset([{text:'Opening',start:0,end:.2},{text:'Later',start:1,end:1.5}],{style:{size:24,y:80}});
+                document.getElementById('exportFps').value='source';document.getElementById('exportFps').dispatchEvent(new Event('change'));
+                const captured=qa.captureExport();await document.getElementById('exportVideo').onclick({preventDefault(){},stopPropagation(){}});const result=captured.get();captured.restore();assert(result,'motion export failed: '+document.getElementById('status').textContent);
+                await fetch('/motion-'+fps+'-export.mp4',{method:'POST',body:result.blob});await enc.writeFile('motion-result.mp4',new Uint8Array(await result.blob.arrayBuffer()));
+                assert([0,-1].includes(await enc.ffprobe(['-v','error','-count_frames','-show_entries','stream=codec_type,width,height,avg_frame_rate,nb_read_frames,duration','-of','json','motion-result.mp4','-o','motion-info.json'])),'output probe failed');
+                const info=JSON.parse(await enc.readFile('motion-info.json','utf8')),picture=info.streams.find(s=>s.codec_type==='video');
+                assert(picture.width===320&&picture.height===180&&Number(picture.nb_read_frames)===fps*2&&Math.abs(Number(picture.duration)-2)<.02&&picture.avg_frame_rate===fps+'/1'&&info.streams.some(s=>s.codec_type==='audio'),'MP4 frame rate/duration/audio mismatch '+JSON.stringify(info));
+                assert(document.getElementById('exportDetails').textContent.includes(fps+' fps'),'chosen output FPS not shown');
+                assert(await enc.exec(['-y','-i','motion-result.mp4','-vf','crop=224:2:16:30,format=rgb24','-f','rawvideo','motion-codes.rgb'])===0,'motion decode failed');
+                const raw=await enc.readFile('motion-codes.rgb');assert(raw.length===fps*2*224*2*3,'decoded frame count mismatch');
+                for(let frame=0;frame<fps*2;frame++){let actual=0;for(let bit=0;bit<7;bit++)if(raw[frame*224*2*3+(bit*30+10)*3]>128)actual|=1<<bit;assert(actual===frame,'motion frame repeated or sampled incorrectly at '+fps+' fps frame '+frame+': '+actual);}
+                const audio=await new AudioContext().decodeAudioData(await result.blob.arrayBuffer()),samples=audio.getChannelData(0),rate=audio.sampleRate;
+                for(const onset of [.25,1.25]){let first=-1;for(let i=Math.floor((onset-.1)*rate);i<(onset+.1)*rate;i++)if(Math.abs(samples[i])>.05){first=i/rate;break;}assert(Math.abs(first-onset)<.03,'audio onset drift: '+first);}
+                const output=document.createElement('video');output.muted=true;output.src=URL.createObjectURL(result.blob);await qa.waitForMedia(output,'loadeddata',()=>output.readyState>=2);
+                for(const [time,caption] of [[.05,true],[.5,false],[1.1,true],[1.7,false]]){output.currentTime=time;await qa.waitForMedia(output,'seeked',()=>!output.seeking);ctx.drawImage(output,0,0);const pixels=ctx.getImageData(0,120,320,60).data;let white=0;for(let i=0;i<pixels.length;i+=4)if(pixels[i]>180&&pixels[i+1]>180&&pixels[i+2]>180)white++;assert(caption?white>5:white===0,'caption timing wrong at '+fps+' fps '+time);}
+                URL.revokeObjectURL(output.src);
+                for(const name of ['motion.ivf','motion-source.mp4','motion-result.mp4','motion-info.json','motion-codes.rgb'])await enc.deleteFile(name);
+              }
+              await enc.deleteFile('motion-tone.wav');
+            ''')
+            test('55-LS16 actual preview/fullscreen/MP4 full-width edges for portrait and landscape', '''
+              const enc=await qa.loadFFmpeg(),video=document.getElementById('video');document.getElementById('exportFps').value='30';
+              const widthLogs=[];enc.on('log',({message})=>widthLogs.push(message));
+              await enc.writeFile('width-source.webm',new Uint8Array(await window.qaFixture.arrayBuffer()));
+              for(const [width,height] of [[320,180],[180,320]]){
+                assert(await enc.exec(['-y','-i','width-source.webm','-vf','scale='+width+':'+height+',setsar=1','-t','0.8','-an','-c:v','libx264','-preset','ultrafast','width-source.mp4'])===0,'width fixture failed: '+widthLogs.slice(-15).join(' '));
+                const source=await enc.readFile('width-source.mp4');qa.loadMedia(new File([source],'width-source.mp4',{type:'video/mp4'}));await qa.waitForMedia(video,'loadeddata',()=>video.readyState>=2);
+                for(const box of [false,true]){
+                  qa.reset([{text:'Hi',start:0,end:.4,width:100},{text:'Բարև English caption wrapping across the entire picture frame',start:.4,end:.8,width:100}],{style:{size:24,x:50,y:50,box,boxColor:'#ff0000',boxOpacity:1}});
+                  await qa.waitForFonts();
+                  for(const time of [.1,.6]){
+                    video.currentTime=time;await qa.waitForMedia(video,'seeked',()=>!video.seeking);qa.renderPreview();
+                    const check=()=>{const a=document.querySelector('#overlay .subtitle-overlay').getBoundingClientRect(),b=qa.getMediaBounds();assert(Math.abs(a.left-b.left)<.6&&Math.abs(a.right-b.left-b.width)<.6,'DOM 100% width misses picture edges');};check();
+                    await document.getElementById('fullscreen').onclick();await new Promise(r=>setTimeout(r,70));qa.renderPreview();check();await document.getElementById('fullscreen').onclick();
+                  }
+                  const captured=qa.captureExport();await document.getElementById('exportVideo').onclick({preventDefault(){},stopPropagation(){}});const result=captured.get();captured.restore();assert(result,'width export failed');
+                  await fetch('/width-'+width+'-'+box+'-export.mp4',{method:'POST',body:result.blob});
+                  const output=document.createElement('video');output.muted=true;output.src=URL.createObjectURL(result.blob);await qa.waitForMedia(output,'loadeddata',()=>output.readyState>=2);
+                  const canvas=document.createElement('canvas');canvas.width=width;canvas.height=height;const ctx=canvas.getContext('2d');
+                  for(const time of [.1,.6]){output.currentTime=time;await qa.waitForMedia(output,'seeked',()=>!output.seeking);ctx.drawImage(output,0,0);
+                    if(box){const pixels=ctx.getImageData(0,Math.floor(height/2)-2,width,4).data;for(const x of [0,1,width-2,width-1]){let red=false;for(let y=0;y<4;y++){const i=(y*width+x)*4;if(pixels[i]>150&&pixels[i+1]<100&&pixels[i+2]<100)red=true;}assert(red,'MP4 background misses picture edge '+width+' '+x);}}
+                  }
+                  URL.revokeObjectURL(output.src);
+                }
+              }
+              await enc.deleteFile('width-source.webm');await enc.deleteFile('width-source.mp4');
+            ''')
             test('QAV2-01/02 MP4 tails, silent/long audio and odd portrait dimensions', '''
-              const encoder=await qa.loadFFmpeg();
+              const encoder=await qa.loadFFmpeg();document.getElementById('exportFps').value='30';
               await encoder.writeFile('qa-clock.webm',new Uint8Array(await window.qaFixture.arrayBuffer()));
               const variants=[
                 {name:'short-audio',args:['-filter_complex','[0:a]atrim=duration=0.4[a]','-map','0:v','-map','[a]'],audio:true},

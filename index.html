@@ -23,7 +23,7 @@
       <button type="button" class="ghost" id="redo" title="Redo (Ctrl+Y)" disabled>↷ Redo</button>
       <button type="button" class="ghost" id="saveProject" title="Download your lines and style as a file">Save project</button>
       <button type="button" class="ghost" id="loadProject" title="Open a project file you saved before">Open project</button>
-      <button type="button" class="primary" id="exportVideo">Export High Quality Video</button>
+      <label class="export-settings">Export FPS<select id="exportFps" aria-describedby="exportDetails"><option value="source">Match source</option><option value="30">30 fps</option><option value="60">60 fps</option></select><output id="exportDetails">Source resolution · source FPS checked before rendering</output></label><button type="button" class="primary" id="exportVideo">Export High Quality Video</button>
       <button type="button" class="ghost hidden" id="cancelExport">Cancel export</button>
       <input id="projectFile" class="hidden" type="file" accept=".json,application/json">
     </div>
@@ -68,18 +68,80 @@
                 <span id="previewTime" class="timecode">0:00 / 0:00</span>
                 <div class="preview-control-spacer"></div>
                 <div class="preview-volume-group">
-                  <button type="button" class="player-button" id="previewMute" aria-label="Mute preview" title="Mute" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9v6h4l5 4V5L7 9z"/><path class="volume-waves" d="M15 8a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14" fill="none" stroke="currentColor" stroke-width="1.7"/><path class="volume-cross" d="m16 9 6 6m0-6-6 6" fill="none" stroke="currentColor" stroke-width="1.7"/></svg></button>
-                  <label class="preview-volume-popover"><span class="player-sr-only">Volume</span><input type="range" id="previewVolume" min="0" max="100" step="1" value="100" aria-label="Preview volume"><output id="previewVolumeValue" for="previewVolume">100%</output></label>
+                  <button type="button" class="player-button" id="previewMute" aria-label="Mute preview" title="Mute" aria-pressed="false"><svg class="volume-on" aria-hidden="true"
+  xmlns="http://www.w3.org/2000/svg"
+  width="24"
+  height="24"
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="currentColor"
+  stroke-width="2"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+>
+  <path d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z" />
+  <path d="M16 9a5 5 0 0 1 0 6" />
+  <path d="M19.364 18.364a9 9 0 0 0 0-12.728" />
+</svg>
+<svg class="volume-off" aria-hidden="true"
+  xmlns="http://www.w3.org/2000/svg"
+  width="24"
+  height="24"
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="currentColor"
+  stroke-width="2"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+>
+  <path d="M11 4.702a.7.7 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.7.7 0 0 0 11 19.298z" />
+  <path d="m16.5 14.5 5-5" />
+  <path d="m16.5 9.5 5 5" />
+</svg>
+</button>
+
                 </div>
-                <button type="button" class="player-button" id="fullscreen" aria-label="Toggle caption fullscreen" title="Fullscreen"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5"/></svg></button>
-                <div class="preview-more"><button type="button" class="player-button" id="previewMore" aria-label="Playback speed 1 times" aria-haspopup="menu" aria-expanded="false" aria-controls="previewMenu" title="Playback speed">1×</button><div id="previewMenu" class="preview-menu" role="menu" aria-label="Playback speed" hidden><button type="button" role="menuitemradio" aria-checked="false" data-rate="0.5">0.5×</button><button type="button" role="menuitemradio" aria-checked="false" data-rate="0.75">0.75×</button><button type="button" role="menuitemradio" aria-checked="true" data-rate="1">1×</button><button type="button" role="menuitemradio" aria-checked="false" data-rate="1.25">1.25×</button><button type="button" role="menuitemradio" aria-checked="false" data-rate="1.5">1.5×</button><button type="button" role="menuitemradio" aria-checked="false" data-rate="2">2×</button></div></div>
+                <button type="button" class="player-button" id="fullscreen" data-expanded="false" aria-pressed="false" aria-label="Enter fullscreen" title="Enter fullscreen"><svg class="fullscreen-enter" aria-hidden="true"
+  xmlns="http://www.w3.org/2000/svg"
+  width="24"
+  height="24"
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="currentColor"
+  stroke-width="2"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+>
+  <path d="M8 3H5a2 2 0 0 0-2 2v3" />
+  <path d="M21 8V5a2 2 0 0 0-2-2h-3" />
+  <path d="M3 16v3a2 2 0 0 0 2 2h3" />
+  <path d="M16 21h3a2 2 0 0 0 2-2v-3" />
+</svg>
+<svg class="fullscreen-exit" aria-hidden="true"
+  xmlns="http://www.w3.org/2000/svg"
+  width="24"
+  height="24"
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="currentColor"
+  stroke-width="2"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+>
+  <path d="M8 3v3a2 2 0 0 1-2 2H3" />
+  <path d="M21 8h-3a2 2 0 0 1-2-2V3" />
+  <path d="M3 16h3a2 2 0 0 1 2 2v3" />
+  <path d="M16 21v-3a2 2 0 0 1 2-2h3" />
+</svg>
+</button>
+                <div class="preview-more"><button type="button" class="player-button" id="previewMore" aria-label="Playback speed 1 times" aria-haspopup="menu" aria-expanded="false" aria-controls="previewMenu" title="Playback speed">1×</button></div>
               </div>
-              <input type="range" id="previewSeek" min="0" max="60" step="0.01" value="0" aria-label="Preview seek">
+              <input type="range" id="previewSeek" min="0" max="60" step="0.01" value="0" aria-label="Preview seek"><div class="preview-options-rail"><label class="preview-volume-popover"><span class="player-sr-only">Volume</span><input type="range" id="previewVolume" min="0" max="100" step="1" value="100" aria-label="Preview volume"><output id="previewVolumeValue" for="previewVolume">100%</output></label><div id="previewMenu" class="preview-menu" role="menu" aria-label="Playback speed" hidden><button type="button" role="menuitemradio" aria-checked="false" data-rate="0.5">0.5×</button><button type="button" role="menuitemradio" aria-checked="false" data-rate="0.75">0.75×</button><button type="button" role="menuitemradio" aria-checked="true" data-rate="1">1×</button><button type="button" role="menuitemradio" aria-checked="false" data-rate="1.25">1.25×</button><button type="button" role="menuitemradio" aria-checked="false" data-rate="1.5">1.5×</button><button type="button" role="menuitemradio" aria-checked="false" data-rate="2">2×</button></div></div>
             </div>
           </div>
             <div class="stage-tools"><div class="row"><button type="button" class="ghost" id="prevBlock">◀ Previous</button><button type="button" class="ghost" id="nextBlock">Next ▶</button></div><div class="hint">Selected line: drag locally. Global style: use the blue position handle.</div></div>
             <div id="gapNotice" class="preview-message hidden" role="status">No active caption at this time. <button type="button" class="ghost" id="previewSelected">Preview selected line</button></div>
-            <div id="layoutNotice" class="hint hidden" role="status">Dense captions were reflowed and reduced to fit. Shorten text or reduce simultaneous lines for larger text. Saved sizes and positions are kept.</div>
+            <div id="layoutNotice" class="hint hidden" role="status">Caption overflow is clipped at the box and picture edges. Increase width, reduce size, move inward or shorten the text. Font size stays as set.</div>
           </div>
         </section>
       </div>
@@ -104,18 +166,18 @@
                 <div id="positionScopeNotice" class="scope-notice hidden"><span>This line has a custom position.</span><button type="button" class="ghost compact" id="useSelectedGlobalPosition">Use global for this line</button></div>
                 <div class="editor-row"><label>X (%)<input id="styleX" type="range" min="5" max="95" step="0.1" value="50" aria-label="Global X slider"><input id="styleXNumber" type="number" min="5" max="95" step="0.1" value="50" aria-label="Global X percent"></label><label>Y (%)<input id="styleY" type="range" min="5" max="95" step="0.1" value="86" aria-label="Global Y slider"><input id="styleYNumber" type="number" min="5" max="95" step="0.1" value="86" aria-label="Global Y percent"></label></div>
                 <output id="globalPositionReadout" class="hint">X 50% · Y 86%</output>
-                <details class="editor-help"><summary>Position help</summary><p>Use the blue handle or X/Y controls to move the global anchor. Changing the global anchor moves all lines. Dragging a custom caption does not change the global anchor.</p></details>
+                <details class="editor-help"><summary>Position help</summary><p>Captions at the same point overlap in a stable order, with later lines in front. Content outside the box or picture is clipped. Use the blue handle or X/Y controls to move the global anchor. Changing the global anchor moves all lines. Dragging a custom caption does not change the global anchor.</p></details>
               </section>
               <section class="editor-section" aria-labelledby="globalTypeHeading">
-                <h3 id="globalTypeHeading">Typography</h3>
+                <h3 id="globalTypeHeading" title="Global changes apply to every line. Undo restores local choices.">Typography · all lines</h3>
                 <label>Global font<select id="styleFont"><option value="webstart">Webstart Armenian</option></select></label>
-                <div id="fontAvailabilityHint" class="hint"></div>
-                <div class="section-actions"><button type="button" class="ghost compact" id="applyFontAll">Apply font to all</button></div><div class="replace-note">Global font changes apply to every line. Undo restores custom choices.</div><div id="fontOverrideNotice" class="hint hidden"></div>
+
+                <div class="section-actions"><button type="button" class="ghost compact" id="applyFontAll">Apply font to all</button></div><div id="fontOverrideNotice" class="hint hidden"></div>
                 <div class="editor-row"><label>Global weight<select id="styleWeight"><option value="400">Regular</option><option value="600">Semibold</option><option value="800" selected>Extra bold</option></select></label><label class="style-check"><input id="styleItalic" type="checkbox"> Italic</label></div>
-                <div class="section-actions"><button type="button" class="ghost compact" id="applyWeightAll">Apply weight to all</button></div><div class="replace-note">Global weight changes apply to every line.</div>
+                <div class="section-actions"><button type="button" class="ghost compact" id="applyWeightAll">Apply weight to all</button></div>
                 <div class="editor-row"><label>Global size (12–120 px)<input id="styleSize" type="number" inputmode="numeric" min="12" max="120" step="1" value="36"></label><label>Text color<input id="styleColor" type="color" value="#ffffff"></label></div>
-                <div class="section-actions"><button type="button" class="ghost compact" id="applySizeAll">Apply size to all</button></div><div class="replace-note">Global size changes apply to every line.</div>
-                <details class="editor-help"><summary>Global and local styles</summary><p>Changing any Global Style setting applies that property to every existing line and sets it for new lines. Other local properties stay in place. Selected Line edits are local until the same property is changed globally again. Undo restores the global value and replaced local values.</p><p>Armenian fonts have their own letterforms. Latin fonts share an Armenian fallback; saved projects keep their original font choices.</p></details>
+                <div class="section-actions"><button type="button" class="ghost compact" id="applySizeAll">Apply size to all</button></div>
+                <details class="editor-help"><summary>Style help</summary><div id="fontAvailabilityHint" class="hint"></div><p>Changing any Global Style setting applies that property to every existing line and sets it for new lines. Other local properties stay in place. Selected Line edits are local until the same property is changed globally again. Undo restores the global value and replaced local values.</p><p>Armenian fonts have their own letterforms. Latin fonts share an Armenian fallback; saved projects keep their original font choices.</p></details>
                 <details class="editor-help" id="armenianFontSamples"><summary>Compare Armenian fonts</summary><div class="hint">Samples use regular weight.</div><div id="armenianFontSampleList" class="font-sample-list"></div></details>
                 <div id="styleSwatch" class="style-swatch" aria-label="Global font sample">«Բարև, ո՞նց ես։ Ե՛կ երգենք» · Verse 1</div>
               </section>

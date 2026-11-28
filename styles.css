@@ -1413,3 +1413,38 @@ body.tapping .float-undo {
 @font-face { font-family: "Studio Armenian Condensed"; src: url("fonts/NotoSansArmenian-CondensedSemiBold.ttf") format("truetype"); font-weight: 600; font-style: normal; font-display: swap; unicode-range: U+0530-058F,U+FB13-FB17; }
 @font-face { font-family: "Studio Armenian Condensed"; src: url("fonts/NotoSansArmenian-CondensedBold.ttf") format("truetype"); font-weight: 700; font-style: normal; font-display: swap; unicode-range: U+0530-058F,U+FB13-FB17; }
 @font-face { font-family: "Studio Armenian Condensed"; src: url("fonts/NotoSansArmenian-CondensedExtraBold.ttf") format("truetype"); font-weight: 800; font-style: normal; font-display: swap; unicode-range: U+0530-058F,U+FB13-FB17; }
+
+/* A dedicated rail keeps both menus clear of the picture, seek bar and buttons. */
+.preview-volume-group, .preview-more { position: static; }
+.preview-options-rail { position: relative; height: 34px; }
+.preview-options-rail .preview-menu,
+.preview-shell:fullscreen .preview-options-rail .preview-menu,
+.preview-shell.fullscreen-fallback .preview-options-rail .preview-menu { top: 2px; right: 0; bottom: auto; padding: 1px 3px; border-radius: 5px; }
+.preview-options-rail .preview-volume-popover,
+.preview-shell:fullscreen .preview-options-rail .preview-volume-popover,
+.preview-shell.fullscreen-fallback .preview-options-rail .preview-volume-popover { top: 2px; right: 0; bottom: auto; padding: 4px 8px; height: 30px; }
+.preview-transport:has(.preview-volume-group:hover) .preview-volume-popover,
+.preview-transport:has(.preview-volume-group:focus-within) .preview-volume-popover,
+.preview-volume-popover:hover, .preview-volume-popover:focus-within { visibility: visible; opacity: 1; }
+.preview-transport:has(.preview-menu:not([hidden])) .preview-volume-popover { visibility: hidden; opacity: 0; }
+.preview-volume-popover { transition: visibility 0s .2s, opacity .2s; }
+.preview-transport:has(.preview-volume-group:hover) .preview-volume-popover,
+.preview-transport:has(.preview-volume-group:focus-within) .preview-volume-popover,
+.preview-volume-popover:hover, .preview-volume-popover:focus-within { transition-delay: 0s; }
+.preview-options-rail svg, .player-button svg { flex-shrink: 0; }
+.player-button svg.volume-on, .player-button svg.volume-off,
+.player-button svg.fullscreen-enter, .player-button svg.fullscreen-exit { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; }
+#previewMute .volume-off, #previewMute[aria-pressed=true] .volume-on,
+#fullscreen .fullscreen-exit, #fullscreen[data-expanded=true] .fullscreen-enter { display: none; }
+#previewMute[aria-pressed=true] .volume-off, #fullscreen[data-expanded=true] .fullscreen-exit { display: block; }
+.right-panel :is(#inspector,#stylePanel) { padding: 10px 12px; }
+:is(#inspector,#stylePanel) .editor-section { margin-bottom: 10px; padding-bottom: 10px; }
+:is(#inspector,#stylePanel) :is(.editor-section h3,.section-heading) { margin-bottom: 8px; }
+:is(#inspector,#stylePanel) .editor-section label { gap: 4px; margin-bottom: 8px; }
+:is(#inspector,#stylePanel) .editor-section :is(input:not([type=range]):not([type=checkbox]),select) { min-height: 32px; padding: 6px 8px; }
+:is(#inspector,#stylePanel) .editor-row { gap: 10px; }
+:is(#inspector,#stylePanel) .section-actions { margin: 5px 0; }
+.tab-panel-body[data-overflow=true] .tab-content.active::after { content: ""; display: block; height: 56px; flex-shrink: 0; }
+.export-settings { display: grid; grid-template-columns: auto auto; align-items: center; gap: 3px 6px; font-size: 11px; }
+.export-settings select { width: auto; min-height: 30px; padding: 4px; }
+.export-settings output { grid-column: 1 / -1; color: var(--muted); font-size: 10px; }

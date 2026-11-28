@@ -27,6 +27,7 @@ class PagesPackaging(unittest.TestCase):
             self.assertIn('QA preview', (preview / 'index.html').read_text(encoding='utf-8'))
             self.assertIn('frame-encoder.js?v=candidate123', (preview / 'app.js').read_text(encoding='utf-8'))
             self.assertTrue((preview / 'fonts/NotoSansArmenian.ttf').is_file())
+            self.assertTrue((preview / 'LUCIDE-LICENSE.txt').is_file())
             self.assertFalse((output / '.git').exists())
             self.assertFalse((preview / 'tests').exists())
             self.assertFalse((preview / '.qa-github.ps1').exists())

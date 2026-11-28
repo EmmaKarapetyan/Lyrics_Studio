@@ -8,7 +8,7 @@ production_sha, candidate_sha = sys.argv[4:6]
 
 def build(source, destination, revision, preview=False):
     destination.mkdir(parents=True, exist_ok=True)
-    for name in ['index.html', 'styles.css', 'app.js', 'align.js', 'aligner-worker.js', 'caption-layout.js', 'frame-encoder.js', 'session-store.js', '.nojekyll', 'screenshot.png']:
+    for name in ['index.html', 'styles.css', 'app.js', 'align.js', 'aligner-worker.js', 'caption-layout.js', 'frame-encoder.js', 'session-store.js', '.nojekyll', 'screenshot.png', 'LUCIDE-LICENSE.txt']:
         if (source / name).is_file(): shutil.copy2(source / name, destination / name)
     if (source / 'fonts').is_dir(): shutil.copytree(source / 'fonts', destination / 'fonts')
     version = revision[:12]
