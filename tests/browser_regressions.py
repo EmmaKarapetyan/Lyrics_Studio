@@ -778,6 +778,8 @@ def main():
           }
         ''')
         request('POST',f'/session/{session}/goog/cdp/execute',{'cmd':'Emulation.clearDeviceMetricsOverride','params':{}})
+        from native_scroll_checks import run as check_native_scroll
+        check_native_scroll(request, js, test, session)
         test('LS-18 export locks source changes and cancels during converter loading', '''
           qa.reset([{text:'Safe caption',start:0,end:1}],{style:{size:20,y:50}});
           const originalName=qa.state().savedMediaName;
