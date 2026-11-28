@@ -642,8 +642,8 @@ function updateStyleFeedback() {
 
   }
   document.querySelectorAll("[data-reset-property]").forEach(button => {
-    const key = button.dataset.resetProperty, fixed = key === "size" || key === "width";
-    button.classList.toggle("hidden", !fixed && (!b || b[key] === undefined));
+    const key = button.dataset.resetProperty;
+    button.classList.remove("hidden");
     button.disabled = Boolean(exportController) || !b || (b[key] ?? style[key]) === style[key];
   });
   for (const [id, keys] of [["applyFontAll",["font"]],["applyWeightAll",["weight"]],["applySizeAll",["size"]],["applyWidthAll",["width"]]]) {
@@ -819,7 +819,10 @@ overlay.onpointermove = e => {
   const r = getMediaBounds(), position = {
     x: Math.min(95, Math.max(5, drag.x + (e.clientX - drag.startX) / r.width * 100)),
     y: Math.min(95, Math.max(5, drag.y + (e.clientY - drag.startY) / r.height * 100)) };
-  if (drag.global) { applyGlobalStyle(Object.fromEntries(Object.entries(position).filter(([key, value]) => style[key] !== value))); syncStyleInputs(); }
+  if (drag.global) {
+    for (const key of ["x", "y"]) position[key] = Number(position[key].toFixed(1));
+    applyGlobalStyle(Object.fromEntries(Object.entries(position).filter(([key, value]) => style[key] !== value))); syncStyleInputs();
+  }
   else Object.assign(blocks[drag.index], position);
   renderPreview(); renderInspector();
 };
@@ -2027,10 +2030,18 @@ $("resetStyle").onclick = e => {
 // Settings that do nothing at the moment are greyed out: the outline color without an outline, and
 // the box color and opacity without a box.
 function updateStyleControls() {
-  for (const key of ["x", "y"]) { const input = $(key === "x" ? "styleXNumber" : "styleYNumber"); if (document.activeElement !== input) input.value = style[key]; }
+  for (const key of ["x", "y"]) {
+    const input = $(key === "x" ? "styleXNumber" : "styleYNumber");
+    if (document.activeElement !== input) input.value = style[key];
+    $(key === "x" ? "styleX" : "styleY").value = style[key];
+  }
   updateStyleFeedback();
   $("globalPositionReadout").textContent = `X ${style.x.toFixed(1)}% · Y ${style.y.toFixed(1)}%`;
   $("styleOutline").disabled = style.outlineWidth === 0;
+  if ($("styleOutlineEnabled")) {
+    $("styleOutlineEnabled").checked = style.outlineWidth > 0;
+    $("outlineOptions").classList.toggle("hidden", style.outlineWidth === 0);
+  }
   $("styleBoxColor").disabled = !style.box;
   $("styleBoxOpacity").disabled = !style.box;
   $("boxOptions")?.classList.toggle("hidden", !style.box);
@@ -2096,6 +2107,7 @@ function propertyReset(inputId, key, cue, existingId) {
 }
 function compactSelected(cue) {
   const panel = $("inspector"), timing = $("editStart").closest("section"), section = $("editSize").closest("section");
+  const heading = document.createElement("h2"); heading.className = "mockup-heading"; heading.textContent = `Line ${selected + 1}`; panel.prepend(heading);
   inlineAction("editStart", $("setStart")); inlineAction("editEnd", $("setEnd"));
   const sizeRow = $("editSize").closest(".editor-row"); timing.after(sizeRow);
   propertyReset("editSize", "size", cue, "resetCueSize"); propertyReset("editWidth", "width", cue, "resetCueWidth");
@@ -2109,6 +2121,8 @@ function compactSelected(cue) {
   $("editSize").closest(".field-action").querySelector("label span").firstChild.textContent = "Text size ";
   panel.querySelectorAll(".section-actions:empty,.section-heading:empty").forEach(node => node.remove());
   $("deleteSelected").classList.replace("danger","ghost");
+  section.classList.add("selected-position");
+  const timingHelp = timing.querySelector("details"); if (timingHelp && help) help.append(timingHelp);
 }
 function compactGlobal() {
   const panel = $("stylePanel"), position = $("styleX").closest("section"), type = $("styleFont").closest("section");
@@ -2125,6 +2139,26 @@ function compactGlobal() {
   const effects = $("styleOutlineWidth").closest("section"), outline = document.createElement("details"); outline.className="editor-help";outline.innerHTML="<summary>Outline</summary>";effects.querySelector("h3").after(outline);outline.append($("styleOutlineWidth").closest(".editor-row"));
   $("styleBoxColor").closest(".editor-row").id="boxOptions";
   panel.querySelectorAll(".section-actions:empty").forEach(node=>node.remove());
+  refineMockupGlobal();
+}
+function refineMockupGlobal() {
+  const panel = $("stylePanel"), type = $("styleFont").closest("section"), position = $("styleX").closest("section");
+  const heading = document.createElement("div"); heading.className = "mockup-title-row"; heading.innerHTML = '<h2 class="mockup-heading">Global style</h2><span>Applies to all lines</span>'; panel.prepend(heading);
+  type.querySelector("h3").hidden = true;
+  const font = $("styleFont").closest(".field-action"), color = $("styleColor").closest("label"), row = document.createElement("div"); row.className = "mockup-font-row"; font.before(row); row.append(font,color);
+  font.querySelector("label").firstChild.textContent = "Font";
+  const more = type.querySelector(".more-style"); more.querySelector("summary").textContent = "More typography";
+  const effects = $("styleBox").closest("section"); effects.after(more);
+  const help = type.querySelector("details"); if(help) more.append(help);
+  const outline = $("styleOutlineWidth").closest("details"), options = document.createElement("div"); options.id = "outlineOptions"; options.append($("styleOutlineWidth").closest(".editor-row"));
+  const toggle = document.createElement("label"); toggle.className="effect-toggle"; toggle.innerHTML='<span>Outline</span><input id="styleOutlineEnabled" type="checkbox" role="switch" aria-label="Outline">'; outline.replaceWith(toggle,options);
+  $("styleOutlineEnabled").onchange = event => {
+    setStyle({outlineWidth:event.target.checked ? 2 : 0},event.target);
+    $("styleOutlineWidth").value = style.outlineWidth;
+  };
+  $("styleBox").closest("label").classList.add("effect-toggle"); $("styleBox").setAttribute("role","switch");
+  const boxLabel=$("styleBox").closest("label"); const boxText=document.createElement("span");boxText.textContent="Background";boxLabel.replaceChildren(boxText,$("styleBox"));
+  position.classList.add("global-position-section");
 }
 compactGlobal();
 syncStyleInputs(); // greys out what the default style does not use

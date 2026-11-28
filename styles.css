@@ -1473,3 +1473,39 @@ body.tapping .float-undo {
 #inspector .editor-section > h3 { display: none; }
 .more-style > :not(summary) { margin-top: 8px; }
 #stylePanel .editor-footer .hint { display: none; }
+
+/* Match the reference panel's typography, field surfaces and restrained actions. */
+.right-panel { font-family: "Studio Sans", system-ui, sans-serif; background: #191f29; border-color: #303c50; border-radius: 16px; }
+.right-panel :is(input,textarea,button:not([data-font]),label,summary,h2,h3,output,select) { font-family: "Studio Sans", system-ui, sans-serif !important; }
+.right-panel :is(#inspector,#stylePanel) { padding: 18px 20px; }
+.mockup-heading { margin: 0 0 16px; color: #edf1fa; font-size: 21px; line-height: 1.3; font-weight: 700; }
+.mockup-title-row { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.mockup-title-row > span { color: #aebbd0; font-size: 11px; }
+:is(#inspector,#stylePanel) .editor-section { margin: 0 0 16px; padding: 0; border: 0; }
+:is(#inspector,#stylePanel) :is(label,.field-action > label) { color: #b7c2d3; font-size: 12px; font-weight: 600; }
+:is(#inspector,#stylePanel) .editor-row { gap: 12px; }
+.field-action { margin-bottom: 12px; gap: 6px; }
+.field-action-controls { background: #0f141d; border: 1px solid #303d50; border-radius: 7px; padding: 4px; min-height: 40px; }
+:is(#inspector,#stylePanel) .field-action-controls > :is(input,select) { background: transparent; border: 0; box-shadow: none; border-radius: 3px; height: 30px; min-height: 30px; padding: 3px 6px; font: 400 14px/1.4 system-ui,sans-serif; color: #e4e9f2; }
+.field-action-controls > button.compact { height: 24px; min-height: 24px; padding: 3px 6px; border-radius: 4px; font-size: 9px; }
+.field-action-controls > button[data-reset-property] { min-width: 62px; }
+.field-action-controls:has(input[type=range]) { border: 0; background: transparent; padding-inline: 0; }
+#inspector .editor-section:first-of-type > label { padding: 10px 12px 0; background: #0f141d; border: 1px solid #303d50; border-radius: 8px; }
+#inspector #editText { height: 58px !important; padding: 4px 0; margin: 0; background: transparent; border: 0; color: #e4e9f2; font: 400 15px/1.45 system-ui,sans-serif; }
+#inspector .selected-position > .section-heading { display: none; }
+:is(#inspector,#stylePanel) .more-style { border-top: 1px solid #303847; border-bottom: 1px solid #303847; margin: 16px 0; padding: 12px 0; }
+:is(#inspector,#stylePanel) .more-style > summary { color: #dce4f1; font-size: 13px; font-weight: 600; }
+#deleteSelected { padding: 4px 0; background: transparent; border: 0; color: #ff8899; font-size: 12px; }
+#resetStyle { padding: 4px 0; background: transparent; border: 0; color: #acbdd5; font-size: 12px; }
+.mockup-font-row { display: grid; grid-template-columns: minmax(0,1fr) 76px; align-items: start; gap: 12px; }
+:is(#inspector,#stylePanel) #styleColor { height: 40px; min-height: 40px; padding: 8px; border-radius: 7px; background: #0f141d; border: 1px solid #303d50; }
+#stylePanel .global-position-section h3 { display: none; }
+#stylePanel .effect-toggle { display: flex; flex-direction: row; justify-content: space-between; align-items: center; min-height: 44px; padding: 8px 0; margin: 0; border-top: 1px solid #303847; color: #dce4f1; font-weight: 400; }
+.effect-toggle input[type=checkbox] { appearance: none; width: 30px !important; height: 16px; border-radius: 12px; background: #283548; border: 0; padding: 0; cursor: pointer; flex: 0 0 30px; position: relative; }
+.effect-toggle input[type=checkbox]::before { content: ""; position: absolute; width: 12px; height: 12px; border-radius: 50%; background: #a4b5cf; left: 2px; top: 2px; transition: transform .15s; }
+.effect-toggle input[type=checkbox]:checked { background: #456ca5; }
+.effect-toggle input[type=checkbox]:checked::before { transform: translateX(14px); background: #e2edff; }
+#stylePanel section:has(.effect-toggle) > h3 { display: none; }
+.right-panel .tab-button { border-color: transparent; background: transparent; color: #aebbd0; }
+.right-panel .tab-button.active { border-color: #405d87; background: #2b3e5d; color: #e8efff; }
+@media(max-width:600px) { .right-panel :is(#inspector,#stylePanel) { padding: 14px; } .mockup-font-row { grid-template-columns: minmax(0,1fr) 62px; gap: 8px; } }

@@ -148,6 +148,25 @@ def main():
           qa.selectBlock(1,false);assert(document.getElementById('resetCueSize').disabled&&document.getElementById('resetCueWidth').disabled,'equal local values should disable resets');
           qa.setActiveTab('style');const input=document.getElementById('styleWidth');input.value=90;input.dispatchEvent(new Event('input',{bubbles:true}));qa.setActiveTab('selected');assert(document.getElementById('editWidth').value==='90'&&document.getElementById('resetCueWidth').disabled,'global change did not refresh state');
         ''')
+        test('Position sync setup', '''
+          qa.reset([{text:'Position sync',start:0,end:4}],{style:{x:50,y:50}});qa.setActiveTab('style');document.getElementById('styleYNumber').focus();
+        ''')
+        keys('#styleYNumber','\ue009a\ue00063\ue004')
+        test('Y numeric blur synchronizes slider and readout immediately', '''
+          assert(document.getElementById('styleY').value==='63'&&qa.state().style.y===63&&document.getElementById('globalPositionReadout').textContent.includes('63.0%'),'Y numeric left stale slider');document.getElementById('styleY').focus();
+        ''')
+        keys('#styleY','\ue014')
+        test('Y arrow steps from typed position', '''
+          assert(Math.abs(qa.state().style.y-63.1)<.001&&document.getElementById('styleYNumber').value==='63.1','Y arrow jumped');document.getElementById('styleXNumber').focus();
+        ''')
+        keys('#styleXNumber','\ue009a\ue00067\ue004')
+        test('X numeric blur synchronizes slider immediately', '''
+          assert(document.getElementById('styleX').value==='67'&&qa.state().style.x===67,'X numeric left stale slider');document.getElementById('styleX').focus();
+        ''')
+        keys('#styleX','\ue014')
+        test('X arrow, Undo and Redo keep all controls synchronized', '''
+          assert(Math.abs(qa.state().style.x-67.1)<.001,'X arrow jumped');qa.undo();assert(document.getElementById('styleX').value===String(qa.state().style.x)&&document.getElementById('styleXNumber').value===String(qa.state().style.x),'Undo left stale controls');qa.redo();assert(document.getElementById('styleX').value==='67.1'&&document.getElementById('styleXNumber').value==='67.1','Redo left stale controls');
+        ''')
         test('319-LS13 239, 240, 241 and 300 short split cues commit at their generated precision', '''
           for(const count of [239,240,241,300]){
             qa.reset([],{lyrics:Array.from({length:count},(_,i)=>'QA cue '+(i+1)).join(String.fromCharCode(10))});
@@ -456,6 +475,7 @@ def main():
           handle.dispatchEvent(new PointerEvent('pointerup',{pointerId:22}));
           assert(Math.abs(handle.getBoundingClientRect().x-h.x-30)<1,'global drag handle did not follow pointer');
           assert(qa.state().style.x>before.style.x&&qa.state().style.y<before.style.y,'global handle did not change global controls');
+          for(const key of ['X','Y'])assert(Number(document.getElementById('style'+key).value)===qa.state().style[key.toLowerCase()]&&Number(document.getElementById('style'+key+'Number').value)===qa.state().style[key.toLowerCase()],'handle left stale position control');
           assert(qa.state().blocks[0].x===undefined&&qa.state().blocks[0].y===undefined&&qa.state().blocks[0].font==='script','global drag did not limit replacement to position');
           qa.undo();assert(qa.state().style.x===before.style.x,'global handle drag not one undo');
           document.getElementById('useSelectedGlobalPosition').click();
