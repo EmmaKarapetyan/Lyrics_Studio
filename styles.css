@@ -1509,3 +1509,12 @@ body.tapping .float-undo {
 .right-panel .tab-button { border-color: transparent; background: transparent; color: #aebbd0; }
 .right-panel .tab-button.active { border-color: #405d87; background: #2b3e5d; color: #e8efff; }
 @media(max-width:600px) { .right-panel :is(#inspector,#stylePanel) { padding: 14px; } .mockup-font-row { grid-template-columns: minmax(0,1fr) 62px; gap: 8px; } }
+
+#inspector .editor-footer { display: flex; justify-content: space-between; align-items: center; }
+#inspector #useGlobal { padding: 4px 0; background: transparent; border: 0; color: #acbdd5; }
+.position-footer { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.position-footer output { text-align: right; }
+#stylePanel .weight-slant-row { grid-template-columns: minmax(0, 1fr) 82px; gap: 22px; align-items: center; }
+#stylePanel .weight-slant-row label.style-check { display:flex; align-items:center; gap:8px; margin:18px 0 0; }
+:is(#inspector,#stylePanel) [hidden] { display:none !important; }
+.field-action-controls:has(> button[hidden]) { grid-template-columns: minmax(0,1fr); column-gap:0; }

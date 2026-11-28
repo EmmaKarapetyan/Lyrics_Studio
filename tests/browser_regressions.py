@@ -167,6 +167,13 @@ def main():
         test('X arrow, Undo and Redo keep all controls synchronized', '''
           assert(Math.abs(qa.state().style.x-67.1)<.001,'X arrow jumped');qa.undo();assert(document.getElementById('styleX').value===String(qa.state().style.x)&&document.getElementById('styleXNumber').value===String(qa.state().style.x),'Undo left stale controls');qa.redo();assert(document.getElementById('styleX').value==='67.1'&&document.getElementById('styleXNumber').value==='67.1','Redo left stale controls');
         ''')
+        test('Simplified panels show effective typography and separate reset actions', '''
+          qa.reset([{text:'Selected',start:0,end:2,font:'kelvinch',weight:800,italic:true,width:60,size:45}],{style:{font:'webstart',weight:400,italic:false,width:80,size:36}});qa.setActiveTab('selected');const more=document.querySelector('#inspector .more-style');more.open=true;
+          for(const id of ['cueFont','cueWeight','cueItalic'])assert(![...document.getElementById(id).options].some(o=>o.textContent==='Use global'),'placeholder still offered');
+          for(const [key,id,expected] of [['font','cueFont','webstart'],['weight','cueWeight','400'],['italic','cueItalic','false']]){document.querySelector('[data-reset-property="'+key+'"]').click();assert(document.getElementById(id).value===expected&&document.querySelector('[data-reset-property="'+key+'"]').disabled,'reset did not display effective '+key);}
+          const reset=document.getElementById('useGlobal'),del=document.getElementById('deleteSelected');assert(reset.closest('.editor-footer')&&reset.getBoundingClientRect().left<del.getBoundingClientRect().left,'footer actions misplaced');reset.click();assert(qa.state().blocks[0].size===undefined&&qa.state().blocks[0].width===undefined,'Reset did not reset local style');qa.undo();assert(qa.state().blocks[0].size===45&&qa.state().blocks[0].width===60,'Reset undo failed');
+          qa.setActiveTab('style');for(const id of ['applyFontAll','applyWeightAll','applySizeAll','applyWidthAll'])assert(getComputedStyle(document.getElementById(id)).display==='none','obsolete apply action visible');const center=document.getElementById('centerGlobalPosition');assert(center.closest('.position-footer')&&document.getElementById('globalPositionReadout').closest('.position-footer'),'position footer not grouped');
+        ''')
         test('319-LS13 239, 240, 241 and 300 short split cues commit at their generated precision', '''
           for(const count of [239,240,241,300]){
             qa.reset([],{lyrics:Array.from({length:count},(_,i)=>'QA cue '+(i+1)).join(String.fromCharCode(10))});

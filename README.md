@@ -214,3 +214,5 @@ Export reviews captions extending beyond the attached source, distinguishing cut
 Size and width Use global actions remain visible with fixed geometry. They are enabled only when the effective local value differs from the current global value; changing selection, global settings, Undo or Redo refreshes their state. Compact blue actions sit outside inputs, with readable disabled labels.
 
 The reference-aligned panels use line/global headings, paired Font/Color fields, compact effect switches and smaller persistent property resets. X/Y remain sliders; global numeric inputs synchronize the slider, readout and caption immediately. Global handle dragging uses the same 0.1% position precision as these controls.
+
+The simplified panels display effective font/weight/slant choices directly; their separate Use global buttons restore inheritance. Selected Reset clears local styling without changing text or timing. Global controls apply edits immediately; redundant reapply actions and help disclosures are absent from the visible editor. Center and the global position readout share a footer row.

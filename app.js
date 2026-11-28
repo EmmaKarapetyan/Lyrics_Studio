@@ -646,6 +646,7 @@ function updateStyleFeedback() {
     button.classList.remove("hidden");
     button.disabled = Boolean(exportController) || !b || (b[key] ?? style[key]) === style[key];
   });
+  if(b) for(const [id,key] of [["cueFont","font"],["cueWeight","weight"],["cueItalic","italic"]]) if($(id)) $(id).value = String(b[key] ?? style[key]);
   for (const [id, keys] of [["applyFontAll",["font"]],["applyWeightAll",["weight"]],["applySizeAll",["size"]],["applyWidthAll",["width"]]]) {
     $(id).classList.remove("hidden");
     $(id).disabled = Boolean(exportController) || ![...blocks,...manualDraft].some(cue => keys.some(key => cue[key] !== undefined));
@@ -1163,13 +1164,13 @@ function renderInspector() {
   if (b.unsure) $("markRight").onclick = () => { pushUndo(); delete b.unsure; renderAll(); };
   $("posX").oninput = e => { b.x = +e.target.value; renderPreview(); updateStyleFeedback(); };
   $("posY").oninput = e => { b.y = +e.target.value; renderPreview(); updateStyleFeedback(); };
-  $("cueWeight").value = b.weight ?? "";
-  $("cueItalic").value = b.italic === undefined ? "" : String(b.italic);
+  $("cueWeight").value = b.weight ?? style.weight;
+  $("cueItalic").value = String(b.italic ?? style.italic);
   $("cueWeight").onchange = e => { pushUndo(); if (e.target.value) b.weight = Number(e.target.value); else delete b.weight; refreshFonts(); };
   $("cueItalic").onchange = e => { pushUndo(); if (e.target.value) b.italic = e.target.value === "true"; else delete b.italic; refreshFonts(); };
-  $("cueFont").value = b.font ?? "";
+  $("cueFont").value = b.font ?? style.font;
   $("cueFont").onchange = e => { pushUndo(); if (e.target.value) b.font = e.target.value; else delete b.font; refreshFonts(); };
-  $("useGlobal").onclick = () => { pushUndo(); delete b.x; delete b.y; delete b.font; delete b.weight; delete b.italic; renderAll(); refreshFonts(); };
+  $("useGlobal").onclick = () => resetCueStyle(b,["x","y","font","weight","italic","size","width"]);
   $("resetCuePosition").onclick = () => resetCueStyle(b, ["x", "y"]);
   $("resetCueFont").onclick = () => resetCueStyle(b, ["font", "weight", "italic"]);
   $("resetCueSize").onclick = () => resetCueStyle(b, ["size"]);
@@ -2121,6 +2122,9 @@ function compactSelected(cue) {
   $("editSize").closest(".field-action").querySelector("label span").firstChild.textContent = "Text size ";
   panel.querySelectorAll(".section-actions:empty,.section-heading:empty").forEach(node => node.remove());
   $("deleteSelected").classList.replace("danger","ghost");
+  const footer = panel.querySelector(".editor-footer"); footer.prepend($("useGlobal")); $("useGlobal").textContent = "Reset";
+  if(help) help.hidden=true;
+  for(const id of ["cueFont","cueWeight","cueItalic"]) $(id).querySelector('option[value=""]')?.remove();
   section.classList.add("selected-position");
   const timingHelp = timing.querySelector("details"); if (timingHelp && help) help.append(timingHelp);
 }
@@ -2159,6 +2163,11 @@ function refineMockupGlobal() {
   $("styleBox").closest("label").classList.add("effect-toggle"); $("styleBox").setAttribute("role","switch");
   const boxLabel=$("styleBox").closest("label"); const boxText=document.createElement("span");boxText.textContent="Background";boxLabel.replaceChildren(boxText,$("styleBox"));
   position.classList.add("global-position-section");
+  const positionHelp=position.querySelector("details"); positionHelp.hidden=true;
+  const positionFooter=document.createElement("div"); positionFooter.className="position-footer"; position.append(positionFooter); positionFooter.append($("centerGlobalPosition"),$("globalPositionReadout"));
+  for(const id of ["applyFontAll","applyWeightAll","applySizeAll","applyWidthAll"]) $(id).hidden=true;
+  const styleHelp=more.querySelector("details:not(#armenianFontSamples)"); if(styleHelp) styleHelp.hidden=true;
+  $("styleWeight").closest(".editor-row").classList.add("weight-slant-row");
 }
 compactGlobal();
 syncStyleInputs(); // greys out what the default style does not use
