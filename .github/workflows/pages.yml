@@ -2,7 +2,7 @@ name: Deploy GitHub Pages
 
 on:
   push:
-    branches: [main, fix/qa-v2]
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -21,25 +21,18 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      # The public root always comes from main, even on a preview-branch push.
+      # Publish only the production site. The former QA URL is no longer built.
       - name: Checkout production
         uses: actions/checkout@v4
         with:
           ref: main
           path: production
 
-      - name: Checkout QA candidate
-        uses: actions/checkout@v4
-        with:
-          ref: fix/qa-v2
-          path: candidate
-
-      - name: Prepare production and preview
+      - name: Prepare production
         shell: bash
         run: |
           production_sha=$(git -C production rev-parse HEAD)
-          candidate_sha=$(git -C candidate rev-parse HEAD)
-          python candidate/.github/scripts/prepare-pages.py production candidate _site "$production_sha" "$candidate_sha"
+          python production/.github/scripts/prepare-pages.py production _site "$production_sha"
 
       - name: Configure Pages
         uses: actions/configure-pages@v5

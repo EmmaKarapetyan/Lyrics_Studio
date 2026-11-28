@@ -161,17 +161,13 @@ Then open `http://localhost:8765`.
 
 To try it on a phone on the same Wi-Fi network, start the server with `--bind 0.0.0.0` and open `http://<your computer's IP address>:8765` on the phone. If the phone cannot connect, allow Python through the Windows Firewall.
 
-## QA branch and preview
+## Publishing
 
-The fixes are on `fix/qa-v2`. The public editor remains sourced from `main` at the original address. The preview workflow publishes both in one Pages artifact:
+GitHub Pages publishes the editor from `main`:
 
 - Public editor: https://emmakarapetyan.github.io/Lyrics_Studio/
-- QA editor: https://emmakarapetyan.github.io/Lyrics_Studio/preview/qa-v2/
-- Candidate source: https://github.com/EmmaKarapetyan/Lyrics_Studio/tree/fix/qa-v2
 
-The preview has a revision banner and its own browser autosave key, so testing there does not overwrite production autosaves. Open an existing project JSON in the preview and choose its media again. Cue timings beyond the currently attached media are preserved and produce a mismatch notice.
-
-Pushes to `fix/qa-v2` rebuild the root from `main` and refresh only the preview candidate. The Pages environment must permit deployment from `fix/qa-v2` as well as `main`. Until the workflow is merged, a later push to the old `main` workflow can remove the preview directory; pushing the QA branch again restores it. Cache versions cover all JavaScript modules.
+The former `/preview/qa-v2/` site is retired and is not included in the deployment artifact. Only pushes to `main` trigger automatic deployment. The `fix/qa-v2` source branch and production backup remain available in Git. Cache versions cover all JavaScript modules.
 
 ### Regression checks
 
