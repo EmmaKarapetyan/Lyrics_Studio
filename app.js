@@ -335,20 +335,18 @@ function createEvenlyTimedBlocks(lineTexts) {
   }));
 }
 
-// Keeps the draft in order: every line starts after the previous one ends and lasts a little.
-function correctManualTiming(fromIndex = 0) {
-  const total = verifiedMediaDuration();
-  if (total === null) return false;
-  for (let i = Math.max(0, fromIndex); i < manualDraft.length; i++) {
-    const block = manualDraft[i];
-    const previous = manualDraft[i - 1];
-    const minimumStart = previous ? previous.end : 0;
-    block.start = Math.max(minimumStart, Math.min(total, Number(block.start) || 0));
-    block.end = Math.max(block.start + 0.05, Number(block.end) || block.start + 0.05);
-    block.end = Math.min(total, block.end);
-    if (block.end <= block.start) block.end = Math.min(total, block.start + 0.05);
+// Validate without changing timings. Generated short cues are valid at the same
+// full precision as imported cues; committing must not stretch them to 50 ms.
+function manualDraftError(draft, total) {
+  for (let i = 0; i < draft.length; i++) {
+    const b = draft[i], label = `Line ${i + 1}: `;
+    if (!b.text.trim()) return label + "enter caption text.";
+    if (!Number.isFinite(b.start) || !Number.isFinite(b.end)) return label + "enter numeric start and end times.";
+    if (b.start < 0 || b.end < 0) return label + "times must be zero or greater.";
+    if (b.end <= b.start) return label + "End must be after Start.";
+    if (b.end > total + 1e-9) return label + `End exceeds the media length (${fmt(total)}).`;
   }
-  return true;
+  return "";
 }
 
 function verifiedMediaDuration() {
@@ -366,7 +364,7 @@ function renderManualDraft() {
     editor.innerHTML = "";
     return;
   }
-  editor.innerHTML = `<div class="manual-editor"><div class="list-head"><span>#</span><span>Text</span><span>Start (s)</span><span>End (s)</span></div>${manualDraft.map((b, i) => `<div class="manual-row${i === manualSelected ? " selected" : ""}" data-manual-row="${i}"><strong>${i + 1}</strong><textarea data-manual-text="${i}" aria-label="Text of line ${i + 1}">${escapeHtml(b.text)}</textarea><input data-manual-start="${i}" type="text" inputmode="decimal" autocomplete="off" value="${b.start.toFixed(2)}" aria-label="Start time of line ${i + 1}"><input data-manual-end="${i}" type="text" inputmode="decimal" autocomplete="off" value="${b.end.toFixed(2)}" aria-label="End time of line ${i + 1}"></div>`).join("")}</div><div class="row" style="margin-top:9px"><button type="button" class="ghost grow" id="refreshManualTiming" ${manualSelected >= 0 && manualSelected < manualDraft.length - 1 ? "" : "disabled"}>Re-split the lines after the selected one</button><button type="button" class="primary grow" id="manualNext">Next: put the lines on the timeline</button></div>`;
+  editor.innerHTML = `<div class="manual-editor"><div class="list-head"><span>#</span><span>Text</span><span>Start (s)</span><span>End (s)</span></div>${manualDraft.map((b, i) => `<div class="manual-row${i === manualSelected ? " selected" : ""}" data-manual-row="${i}"><strong>${i + 1}</strong><textarea data-manual-text="${i}" aria-label="Text of line ${i + 1}">${escapeHtml(b.text)}</textarea><input data-manual-start="${i}" type="text" inputmode="decimal" autocomplete="off" value="${b.start}" aria-label="Start time of line ${i + 1}"><input data-manual-end="${i}" type="text" inputmode="decimal" autocomplete="off" value="${b.end}" aria-label="End time of line ${i + 1}"></div>`).join("")}</div><div class="row" style="margin-top:9px"><button type="button" class="ghost grow" id="refreshManualTiming" ${manualSelected >= 0 && manualSelected < manualDraft.length - 1 ? "" : "disabled"}>Re-split the lines after the selected one</button><button type="button" class="primary grow" id="manualNext">Next: put the lines on the timeline</button></div>`;
   const selectRow = row => {
     manualSelected = Number(row.dataset.manualRow);
     editor.querySelectorAll("[data-manual-row]").forEach(item => item.classList.toggle("selected", item === row));
@@ -385,39 +383,48 @@ function renderManualDraft() {
   editor.querySelectorAll("[data-manual-text]").forEach(input => {
     input.oninput = e => { manualDraft[Number(e.target.dataset.manualText)].text = e.target.value; };
   });
-  editor.querySelectorAll("[data-manual-start]").forEach(input => {
-    input.oninput = e => { manualDraft[Number(e.target.dataset.manualStart)].start = Math.max(0, Number(e.target.value) || 0); };
+  editor.querySelectorAll("[data-manual-start], [data-manual-end]").forEach(input => {
+    input.oninput = () => {
+      const number = Number(input.value), error = !input.value.trim() || !Number.isFinite(number) ? "enter numeric start and end times."
+        : number < 0 ? "times must be zero or greater." : "";
+      input.setCustomValidity(error); input.setAttribute("aria-invalid", String(Boolean(error)));
+      if (!error) {
+        const start = input.hasAttribute("data-manual-start"), index = Number(start ? input.dataset.manualStart : input.dataset.manualEnd);
+        manualDraft[index][start ? "start" : "end"] = number;
+      }
+    };
   });
-  editor.querySelectorAll("[data-manual-end]").forEach(input => {
-    input.oninput = e => { manualDraft[Number(e.target.dataset.manualEnd)].end = Math.max(0, Number(e.target.value) || 0); };
-  });
+  const inputError = () => { const input = editor.querySelector('input[aria-invalid="true"]'); return input ? `Line ${Number(input.dataset.manualStart ?? input.dataset.manualEnd) + 1}: ${input.validationMessage}` : ""; };
   // Keeps the lines up to the selected one and splits the remaining time evenly among the rest.
   $("refreshManualTiming").onclick = () => {
     if (manualSelected < 0 || manualSelected >= manualDraft.length - 1) return;
     const total = verifiedMediaDuration();
     if (total === null) return status("Attach the source media before re-splitting. Your draft times were kept.");
+    if (inputError()) return status(inputError() + " Your draft times were kept.");
     if (manualDraft[manualSelected].end >= total) return status("There is no time after this line to re-split. Your draft was kept.");
-    pushUndo();
-    correctManualTiming(0);
     const start = manualDraft[manualSelected].end;
     const remaining = manualDraft.length - manualSelected - 1;
     const slice = Math.max(0, total - start) / remaining;
-    for (let i = manualSelected + 1; i < manualDraft.length; i++) {
-      manualDraft[i].start = start + (i - manualSelected - 1) * slice;
-      manualDraft[i].end = i === manualDraft.length - 1 ? video.duration : start + (i - manualSelected) * slice;
-    }
-    correctManualTiming(manualSelected + 1);
+    const proposed = manualDraft.map((b, i) => i <= manualSelected ? { ...b } : { ...b,
+      start: start + (i - manualSelected - 1) * slice,
+      end: i === manualDraft.length - 1 ? total : start + (i - manualSelected) * slice });
+    const error = manualDraftError(proposed, total);
+    if (error) return status(error + " Your draft times were kept.");
+    pushUndo();
+    manualDraft = proposed;
     renderManualDraft();
     status(`Re-split the lines after line ${manualSelected + 1}. Earlier lines were kept.`, 100);
   };
   $("manualNext").onclick = () => {
-    if (verifiedMediaDuration() === null) return status("Attach the source media before committing this draft. Your draft times were kept.");
-    correctManualTiming();
-    const valid = manualDraft.every(b => b.text.trim() && b.end > b.start);
-    if (!valid) return status("Each line needs text and an end time after its start time.");
+    const total = verifiedMediaDuration();
+    if (total === null) return status("Attach the source media before committing this draft. Your draft times were kept.");
+    if (inputError()) return status(inputError() + " Your draft times were kept.");
+    const error = manualDraftError(manualDraft, total);
+    if (error) return status(error + " Your draft times were kept.");
     pushUndo();
-    blocks = manualDraft.map(b => ({ ...b, text: b.text.trim() }));
+    blocks = sanitizeBlocks(manualDraft.map(b => ({ ...b, text: b.text.trim() })));
     manualDraft = [];
+    manualSelected = -1;
     normalizeBlocks();
     selected = blocks.length ? 0 : -1;
     renderManualDraft();
@@ -435,8 +442,11 @@ $("manualTiming").onclick = () => {
   if (!Number.isFinite(video.duration) || video.duration <= 0) return status("Wait a moment until the file has loaded, then try again.");
   if (!confirmReplace()) return;
   try {
+    const proposed = createEvenlyTimedBlocks(lineTexts);
+    const error = manualDraftError(proposed, video.duration);
+    if (error) return status(error + " No new split was created; your current draft was kept.");
     pushUndo();
-    manualDraft = createEvenlyTimedBlocks(lineTexts);
+    manualDraft = proposed;
     manualSelected = -1;
     renderManualDraft();
     status(`Split the song into ${manualDraft.length} equal lines. Check the text and times below, then click Next.`, 100);
@@ -1336,18 +1346,24 @@ function updatePlayhead() {
   }
   $("clock").textContent = fmt(cur);
   $("timelineReadout").textContent = `${fmt(cur)} / ${fmt(d)}`;
-  $("timelinePlay").textContent = $("previewPlay").textContent = video.paused ? "Play" : "Pause";
+  $("timelinePlay").textContent = video.paused ? "Play" : "Pause";
+  $("previewPlay").dataset.playing = String(!video.paused);
+  $("previewPlay").setAttribute("aria-label", video.paused ? "Play preview" : "Pause preview");
+  $("previewPlay").title = video.paused ? "Play" : "Pause";
   const playable = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 0;
   $("previewSeek").max = playable || 60; $("previewSeek").value = cur;
   $("previewSeek").setAttribute("aria-valuetext", `${fmt(cur)} of ${fmt(playable)}`);
-  $("previewTime").textContent = `${fmt(cur)} / ${fmt(playable)}`;
+  const playerTime = seconds => { const whole = Math.floor(seconds); return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, "0")}`; };
+  $("previewTime").textContent = `${playerTime(cur)} / ${playerTime(playable)}`;
+  $("previewSeek").style.setProperty("--seek-fill", `${playable ? Math.min(100, cur / playable * 100) : 0}%`);
   if (video.volume > 0) lastAudibleVolume = video.volume;
   const silent = video.muted || video.volume === 0;
   const volume = Math.round((silent ? 0 : video.volume) * 100);
   $("previewVolume").value = volume;
   $("previewVolumeValue").textContent = `${volume}%`;
   $("previewVolume").setAttribute("aria-valuetext", `${volume}%`);
-  $("previewMute").textContent = silent ? "Unmute" : "Mute";
+  $("previewMute").setAttribute("aria-label", silent ? "Unmute preview" : "Mute preview");
+  $("previewMute").title = silent ? "Unmute" : `Mute (${volume}%)`;
   $("previewMute").setAttribute("aria-pressed", String(silent));
   followPlayhead();
 }
@@ -1645,6 +1661,17 @@ $("previewMute").onclick = () => {
   } else video.muted = true;
   updatePlayhead();
 };
+$("previewMore").onclick = () => {
+  const open = $("previewMenu").hidden;
+  $("previewMenu").hidden = !open;
+  $("previewMore").setAttribute("aria-expanded", String(open));
+  if (open) $("previewSpeed").focus();
+};
+function closePreviewMenu() { $("previewMenu").hidden = true; $("previewMore").setAttribute("aria-expanded", "false"); }
+document.addEventListener("pointerdown", e => { if (!e.target.closest(".preview-more")) closePreviewMenu(); });
+$("previewMenu").onkeydown = e => { if (e.key === "Escape") { e.stopPropagation(); closePreviewMenu(); $("previewMore").focus(); } };
+$("previewSpeed").onchange = e => { video.playbackRate = Number(e.target.value); };
+video.addEventListener("ratechange", () => { $("previewSpeed").value = String(video.playbackRate); });
 $("previewSelected").onclick = () => { if (blocks[selected] && mediaFile) { video.pause(); selectBlock(selected, true); } };
 video.addEventListener("volumechange", updatePlayhead);
 video.addEventListener("pause", renderPreview);

@@ -63,9 +63,18 @@
           <div class="stage"><div id="previewShell" class="preview-shell">
             <div class="video-wrap" id="videoWrap"><div class="empty-stage" id="emptyStage">Choose a video or song to start previewing</div><video id="video" disablepictureinpicture playsinline class="hidden"></video><div id="overlay" class="preview-layer"></div><button type="button" id="globalPositionHandle" class="global-position-handle hidden" aria-label="Global position. Drag or use arrow keys; Shift moves faster."><span>✥</span><small>Global position</small></button></div>
             <div class="preview-transport" role="group" aria-label="Preview playback controls">
-              <div class="preview-scrub-row"><button type="button" class="primary" id="previewPlay">Play</button><input type="range" id="previewSeek" min="0" max="60" step="0.01" value="0" aria-label="Preview seek"><span id="previewTime" class="timecode">00:00.00 / 00:00.00</span></div>
-              <div class="preview-audio-row"><label class="preview-volume">Volume<input type="range" id="previewVolume" min="0" max="100" step="1" value="100" aria-label="Preview volume"><output id="previewVolumeValue" for="previewVolume">100%</output></label><button type="button" class="ghost" id="previewMute" aria-pressed="false">Mute</button></div>
-              <div class="preview-secondary-row"><button type="button" class="ghost" id="fullscreen" aria-label="Toggle caption fullscreen">⛶ Fullscreen</button></div>
+              <div class="preview-control-row">
+                <button type="button" class="player-button" id="previewPlay" aria-label="Play preview" title="Play" data-playing="false"><svg class="play-symbol" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg><svg class="pause-symbol" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5h4v14H6zm8 0h4v14h-4z"/></svg></button>
+                <span id="previewTime" class="timecode">0:00 / 0:00</span>
+                <div class="preview-control-spacer"></div>
+                <div class="preview-volume-group">
+                  <button type="button" class="player-button" id="previewMute" aria-label="Mute preview" title="Mute" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9v6h4l5 4V5L7 9z"/><path class="volume-waves" d="M15 8a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14" fill="none" stroke="currentColor" stroke-width="1.7"/><path class="volume-cross" d="m16 9 6 6m0-6-6 6" fill="none" stroke="currentColor" stroke-width="1.7"/></svg></button>
+                  <label class="preview-volume-popover"><span class="player-sr-only">Volume</span><input type="range" id="previewVolume" min="0" max="100" step="1" value="100" aria-label="Preview volume"><output id="previewVolumeValue" for="previewVolume">100%</output></label>
+                </div>
+                <button type="button" class="player-button" id="fullscreen" aria-label="Toggle caption fullscreen" title="Fullscreen"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5"/></svg></button>
+                <div class="preview-more"><button type="button" class="player-button" id="previewMore" aria-label="More playback options" aria-expanded="false" aria-controls="previewMenu" title="More options"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="5" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="12" cy="19" r="1.7"/></svg></button><div id="previewMenu" class="preview-menu" hidden><label>Playback speed<select id="previewSpeed" aria-label="Playback speed"><option value="0.5">0.5×</option><option value="0.75">0.75×</option><option value="1" selected>Normal</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="2">2×</option></select></label></div></div>
+              </div>
+              <input type="range" id="previewSeek" min="0" max="60" step="0.01" value="0" aria-label="Preview seek">
             </div>
           </div>
             <div class="stage-tools"><div class="row"><button type="button" class="ghost" id="prevBlock">◀ Previous</button><button type="button" class="ghost" id="nextBlock">Next ▶</button></div><div class="hint">Selected line: drag locally. Global style: use the blue position handle.</div></div>

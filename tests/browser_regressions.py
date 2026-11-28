@@ -104,6 +104,37 @@ def main():
           assert(video.duration === 12, 'fixture duration');
           assert(document.getElementById('styleX'), 'global controls exist');
         ''')
+        test('319-LS13 239, 240, 241 and 300 short split cues commit at their generated precision', '''
+          for(const count of [239,240,241,300]){
+            qa.reset([],{lyrics:Array.from({length:count},(_,i)=>'QA cue '+(i+1)).join(String.fromCharCode(10))});
+            document.getElementById('manualTiming').click();const draft=qa.state().manualDraft;
+            assert(draft.length===count&&draft[0].start===0&&draft.at(-1).end===12&&draft.every(b=>b.end>b.start),'invalid generated split '+count);
+            const displayed=document.querySelector('[data-manual-end="0"]');assert(Number(displayed.value)===draft[0].end,'draft display loses generated precision');
+            document.getElementById('manualNext').click();const committed=qa.state();
+            assert(committed.blocks.length===count&&!committed.manualDraft.length,'Next rejected generated short cues '+count);
+            assert(committed.blocks.every((b,i)=>b.start===draft[i].start&&b.end===draft[i].end),'Next stretched or rounded generated times '+count);
+          }
+          const before=qa.state().blocks;for(let i=0;i<5;i++)document.getElementById('addBlock').click();
+          assert(qa.state().blocks.length===305&&qa.state().blocks.slice(0,300).every((b,i)=>b.id===before[i].id&&b.start===before[i].start&&b.end===before[i].end),'manual insertion hit a count cap or moved existing cues');
+          await qa.autosave(true);
+        ''')
+        request('POST',f'/session/{session}/refresh',{})
+        test('319-LS13 short cues and extra inserted lines survive actual reload', '''
+          assert(qa.state().blocks.length===305&&qa.state().blocks.slice(0,300).every(b=>b.end>b.start&&b.end-b.start<.041),'reload lost short or extra cues');
+          const bytes=await (await fetch('/fixture.wav')).arrayBuffer(),video=document.getElementById('video');qa.loadMedia(new File([bytes],'fixture.wav',{type:'audio/wav'}));await qa.waitForMedia(video,'loadedmetadata',()=>video.readyState>=1);
+          qa.reset([],{lyrics:Array.from({length:300},(_,i)=>'QA cue '+(i+1)).join(String.fromCharCode(10))});document.getElementById('manualTiming').click();
+          const row=document.querySelector('[data-manual-row="100"]');row.click();const end=row.querySelector('[data-manual-end]');end.value='4.1';end.dispatchEvent(new Event('input',{bubbles:true}));
+          const prefix=qa.state().manualDraft.slice(0,101);document.getElementById('refreshManualTiming').click();const resplit=qa.state().manualDraft;
+          assert(JSON.stringify(resplit.slice(0,101))===JSON.stringify(prefix)&&resplit[101].start===4.1&&resplit.at(-1).end===12&&resplit.every(b=>b.end>b.start),'re-split stretched short cues or changed earlier timings');
+          const start=document.querySelector('[data-manual-start="0"]');start.value='bad';start.dispatchEvent(new Event('input',{bubbles:true}));const bad=qa.state().manualDraft;
+          document.getElementById('manualNext').click();assert(!qa.state().blocks.length&&JSON.stringify(qa.state().manualDraft)===JSON.stringify(bad)&&document.getElementById('status').textContent.includes('Line 1: enter numeric'),'invalid draft was mutated or got a misleading error');
+          start.value='0';start.dispatchEvent(new Event('input',{bubbles:true}));document.getElementById('manualNext').click();assert(qa.state().blocks.length===300,'valid re-split draft was rejected');
+          const short=bytes.slice(0,44+4*8000*2),header=new DataView(short);header.setUint32(4,short.byteLength-8,true);header.setUint32(40,short.byteLength-44,true);
+          qa.loadMedia(new File([short],'four-seconds.wav',{type:'audio/wav'}));await qa.waitForMedia(video,'loadedmetadata',()=>video.readyState>=1);assert(video.duration===4,'4-second fixture failed');
+          for(const count of [80,81]){qa.reset([],{lyrics:Array.from({length:count},(_,i)=>'Short '+i).join(String.fromCharCode(10))});document.getElementById('manualTiming').click();document.getElementById('manualNext').click();assert(qa.state().blocks.length===count&&qa.state().blocks.at(-1).end===4,'duration-specific threshold remains');}
+          qa.loadMedia(new File([bytes],'fixture.wav',{type:'audio/wav'}));await qa.waitForMedia(video,'loadedmetadata',()=>video.readyState>=1);
+          window.scrollTo({top:0,behavior:'instant'});
+        ''')
         test('LS-01/16 saved timings, position bounds and legacy migration', '''
           qa.reset([{text:'Saved', start:40.65,end:40.9,x:95,y:5}]);
           const b = qa.state().blocks[0];
@@ -264,8 +295,9 @@ def main():
         ''')
         test('LS-11 Play line stops at cue end', '''
           qa.reset([{text:'One',start:0,end:.25},{text:'Two',start:.25,end:4}]);
-          document.querySelector('[data-play]').click(); await new Promise(r=>setTimeout(r,700));
-          const video=document.getElementById('video');assert(video.paused && Math.abs(video.currentTime-.25)<.02,'Play line ran into next caption');
+          const video=document.getElementById('video');document.querySelector('[data-play]').click();
+          const deadline=performance.now()+5000;while(!(video.paused&&Math.abs(video.currentTime-.25)<.02)&&performance.now()<deadline)await new Promise(r=>setTimeout(r,50));
+          assert(video.paused && Math.abs(video.currentTime-.25)<.02,'Play line ran into next caption');
         ''')
         test('LS-09 stale AI inputs cannot replace current cues', '''
           qa.reset([{text:'Keep me',start:0,end:1}],{lyrics:'Hello'}); window.confirm=()=>true;
@@ -530,17 +562,22 @@ def main():
           const restored=sample();for(const a of inline){const b=restored.find(n=>n.id===a.id);assert(a.text===b.text&&Math.abs(a.font-b.font)<.001,'leaving fullscreen changed typography');}
           assert(JSON.stringify(qa.state().blocks)===JSON.stringify(original.blocks)&&qa.state().style.size===40,'fullscreen changed saved sizes');
         ''')
-        test('Player controls keep mute width and give the seek bar its own space', '''
-          const shell=document.getElementById('previewShell');shell.scrollIntoView({block:'center'});
+        test('Reference player has fixed icon controls and a full-width seek track', '''
+          const video=document.getElementById('video'),shell=document.getElementById('previewShell');shell.scrollIntoView({block:'center'});
           const button=document.getElementById('previewMute'),volume=document.getElementById('previewVolume'),seek=document.getElementById('previewSeek');
           volume.value=74;volume.dispatchEvent(new Event('input',{bubbles:true}));
           const before={mute:button.getBoundingClientRect(),seek:seek.getBoundingClientRect(),volume:volume.getBoundingClientRect(),fullscreen:document.getElementById('fullscreen').getBoundingClientRect()};
           button.click();const muted=button.getBoundingClientRect();button.click();const restored=button.getBoundingClientRect();
           assert(before.mute.width===muted.width&&muted.width===restored.width,'mute/unmute button resizes');
           assert(seek.getBoundingClientRect().width===before.seek.width&&volume.getBoundingClientRect().x===before.volume.x,'mute toggling moves player controls');
-          assert(before.fullscreen.top>=before.volume.bottom,'fullscreen is not below volume');
-          assert(seek.getBoundingClientRect().width>=160,'seek bar lost its usable width');
           const toolbar=document.querySelector('.preview-transport').getBoundingClientRect();assert(toolbar.right<=window.innerWidth&&toolbar.left>=0,'toolbar overflows');
+          assert(seek.getBoundingClientRect().width>=toolbar.width-26,'seek bar is not full width');
+          assert(seek.getBoundingClientRect().top>=button.getBoundingClientRect().bottom,'seek bar is not below icon controls');
+          assert(before.fullscreen.left>before.mute.left,'fullscreen not next to volume');
+          assert(button.querySelector('svg')&&document.getElementById('previewPlay').querySelector('svg')&&button.getAttribute('aria-label')==='Mute preview','reference icons or accessible labels missing');
+          document.getElementById('previewMore').click();assert(!document.getElementById('previewMenu').hidden&&document.getElementById('previewMore').getAttribute('aria-expanded')==='true','player options do not open');
+          const speed=document.getElementById('previewSpeed');speed.value='0.75';speed.dispatchEvent(new Event('change',{bubbles:true}));assert(video.playbackRate===.75,'player speed does not apply');
+          speed.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));assert(document.getElementById('previewMenu').hidden&&document.activeElement.id==='previewMore','player menu Escape does not close and return focus');video.playbackRate=1;
         ''')
         test('Native Armenian fonts have distinct rendered glyphs and selectable samples', '''
           qa.reset([{text:'Հայերեն տեքստ',start:0,end:12,font:'script',weight:600,x:25,size:48}]);qa.setActiveTab('style');
@@ -816,7 +853,8 @@ def main():
           qa.pauseAutosaveTimer();qa.reset([{text:'Tab A',start:0,end:1}],{lyrics:'Tab A'});await qa.autosave(true);
         ''')
         first_window=request('GET',f'/session/{session}/window')
-        second_window=request('POST',f'/session/{session}/window/new',{'type':'tab'})['handle']
+        js("window.open('about:blank','_blank'); return null;")
+        second_window=next(handle for handle in request('GET',f'/session/{session}/window/handles') if handle!=first_window)
         request('POST',f'/session/{session}/window',{'handle':second_window})
         request('POST',f'/session/{session}/url',{'url':f'http://127.0.0.1:{server.server_port}/'})
         test('QAV2-06 second tab restores initial shared project', '''
