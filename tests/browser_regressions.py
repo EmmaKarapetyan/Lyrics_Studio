@@ -137,6 +137,16 @@ def main():
           document.getElementById('resetCueWidth').click();assert(qa.state().blocks[0].width===undefined&&qa.state().blocks[0].size===43,'width reset changed size');qa.undo();document.getElementById('resetCueSize').click();assert(qa.state().blocks[0].size===undefined&&qa.state().blocks[0].width===40,'size reset changed width');qa.undo();
           const x=document.getElementById('posX');assert(x.type==='range'&&document.getElementById('posY').type==='range','position sliders replaced');x.value=55;x.dispatchEvent(new Event('input',{bubbles:true}));assert(qa.state().blocks[0].x===55&&qa.state().style.x===50,'local slider moved global anchor');
         ''')
+        test('Mockup buttons retain geometry and enable only meaningful property resets', '''
+          qa.reset([{text:'Mockup',start:0,end:2,width:60,size:45},{text:'Other',start:0,end:2,width:80,size:36}],{style:{width:80,size:36,y:50}});qa.setActiveTab('selected');
+          const ids=['editSize','editWidth','resetCueSize','resetCueWidth'];const rects=()=>ids.map(id=>{const r=document.getElementById(id).getBoundingClientRect();return [r.x,r.y,r.width,r.height]});const before=rects();
+          for(const id of ['resetCueSize','resetCueWidth'])assert(!document.getElementById(id).disabled&&getComputedStyle(document.getElementById(id)).display!=='none','custom reset unavailable');
+          document.getElementById('resetCueWidth').click();assert(qa.state().blocks[0].width===undefined&&qa.state().blocks[0].size===45&&document.getElementById('resetCueWidth').disabled&&!document.getElementById('resetCueSize').disabled,'width reset state wrong');assert(JSON.stringify(rects())===JSON.stringify(before),'width reset shifted controls');
+          document.getElementById('resetCueSize').click();assert(qa.state().blocks[0].size===undefined&&document.getElementById('resetCueSize').disabled,'size reset state wrong');assert(JSON.stringify(rects())===JSON.stringify(before),'size reset shifted controls');
+          qa.undo();assert(!document.getElementById('resetCueSize').disabled&&document.getElementById('resetCueWidth').disabled,'Undo did not update reset states');qa.redo();assert(document.getElementById('resetCueSize').disabled,'Redo did not update reset state');
+          qa.selectBlock(1,false);assert(document.getElementById('resetCueSize').disabled&&document.getElementById('resetCueWidth').disabled,'equal local values should disable resets');
+          qa.setActiveTab('style');const input=document.getElementById('styleWidth');input.value=90;input.dispatchEvent(new Event('input',{bubbles:true}));qa.setActiveTab('selected');assert(document.getElementById('editWidth').value==='90'&&document.getElementById('resetCueWidth').disabled,'global change did not refresh state');
+        ''')
         test('319-LS13 239, 240, 241 and 300 short split cues commit at their generated precision', '''
           for(const count of [239,240,241,300]){
             qa.reset([],{lyrics:Array.from({length:count},(_,i)=>'QA cue '+(i+1)).join(String.fromCharCode(10))});

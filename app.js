@@ -641,8 +641,15 @@ function updateStyleFeedback() {
     $("widenCaption").disabled = Boolean(exportController);
 
   }
-  document.querySelectorAll("[data-reset-property]").forEach(button => button.classList.toggle("hidden", !b || b[button.dataset.resetProperty] === undefined));
-  for (const [id, keys] of [["applyFontAll",["font"]],["applyWeightAll",["weight"]],["applySizeAll",["size"]],["applyWidthAll",["width"]]]) $(id).classList.toggle("hidden", ![...blocks,...manualDraft].some(cue => keys.some(key => cue[key] !== undefined)));
+  document.querySelectorAll("[data-reset-property]").forEach(button => {
+    const key = button.dataset.resetProperty, fixed = key === "size" || key === "width";
+    button.classList.toggle("hidden", !fixed && (!b || b[key] === undefined));
+    button.disabled = Boolean(exportController) || !b || (b[key] ?? style[key]) === style[key];
+  });
+  for (const [id, keys] of [["applyFontAll",["font"]],["applyWeightAll",["weight"]],["applySizeAll",["size"]],["applyWidthAll",["width"]]]) {
+    $(id).classList.remove("hidden");
+    $(id).disabled = Boolean(exportController) || ![...blocks,...manualDraft].some(cue => keys.some(key => cue[key] !== undefined));
+  }
   $("fontAvailabilityHint").textContent = FONT_NOTES[style.font] || "";
   const overrides = blocks.filter(cue => cue.font !== undefined).length;
   $("fontOverrideNotice").textContent = `${overrides} line${overrides === 1 ? " has its" : "s have their"} own font. Changing the global font replaces those choices.`;
@@ -2076,7 +2083,10 @@ function applyStyle(source) {
 
 function inlineAction(inputId, button) {
   const input = $(inputId), label = input.closest("label"), pair = document.createElement("div");
-  pair.className = "field-action"; label.after(pair); pair.append(label, button);
+  pair.className = "field-action"; label.after(pair);
+  label.htmlFor = inputId;
+  const controls = document.createElement("div"); controls.className = "field-action-controls";
+  controls.append(input, button); pair.append(label, controls);
 }
 function propertyReset(inputId, key, cue, existingId) {
   const button = existingId ? $(existingId) : document.createElement("button");
@@ -2096,7 +2106,7 @@ function compactSelected(cue) {
   propertyReset("cueFont", "font", cue); propertyReset("cueWeight", "weight", cue); propertyReset("cueItalic", "italic", cue);
   const help = section.querySelector('details:not(.more-style)');
   if (help) help.append($("resetCuePosition"), $("resetCueFont"), $("useGlobal"));
-  $("editSize").closest("label").querySelector("span").firstChild.textContent = "Text size ";
+  $("editSize").closest(".field-action").querySelector("label span").firstChild.textContent = "Text size ";
   panel.querySelectorAll(".section-actions:empty,.section-heading:empty").forEach(node => node.remove());
   $("deleteSelected").classList.replace("danger","ghost");
 }
@@ -2111,7 +2121,7 @@ function compactGlobal() {
     inlineAction(input,$(button));
     $(button).addEventListener("click", () => $(input).focus({ preventScroll: true }));
   }
-  for (const [id,label] of [["styleSize","Text size"],["styleWidth","Box width (%)"]]) $(id).closest("label").firstChild.textContent=label;
+  for (const [id,label] of [["styleSize","Text size"],["styleWidth","Box width (%)"]]) $(id).closest(".field-action").querySelector("label").firstChild.textContent=label;
   const effects = $("styleOutlineWidth").closest("section"), outline = document.createElement("details"); outline.className="editor-help";outline.innerHTML="<summary>Outline</summary>";effects.querySelector("h3").after(outline);outline.append($("styleOutlineWidth").closest(".editor-row"));
   $("styleBoxColor").closest(".editor-row").id="boxOptions";
   panel.querySelectorAll(".section-actions:empty").forEach(node=>node.remove());

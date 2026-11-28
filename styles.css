@@ -1460,11 +1460,16 @@ body.tapping .float-undo {
 @media (max-width:420px) { #stylePanel .global-layout-row { grid-template-columns: minmax(0,1fr); } }
 
 /* Compact property rows keep actions separate from their inputs. */
-.field-action { display: flex; align-items: end; gap: 6px; min-width: 0; margin-bottom: 8px; }
-.field-action > label { flex: 1 1 0; min-width: 0; margin-bottom: 0 !important; }
-.field-action > button { flex: 0 0 auto; margin-bottom: 0; font-size: 10px; padding: 5px 6px; }
+.field-action { display: grid; gap: 4px; min-width: 0; margin-bottom: 8px; }
+.field-action > label { min-width: 0; margin-bottom: 0 !important; }
+.field-action-controls { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; gap: 4px 6px; min-width: 0; }
+.field-action-controls > :is(input,select) { grid-column: 1; grid-row: 1; width: 100% !important; min-width: 0; }
+.field-action-controls > button.compact { grid-column: 2; grid-row: 1; box-sizing: border-box; height: 28px; min-height: 28px; margin: 0; padding: 4px 7px; border: 1px solid #405d87; border-radius: 5px; background: #2b3e5d; color: #d9e5f8; font: 600 10px/1.2 system-ui,sans-serif; white-space: nowrap; }
+.field-action-controls > .field-error { grid-column: 1 / -1; grid-row: 2; }
+.field-action-controls > button:hover:not(:disabled) { background: #354e73; border-color: #6082b1; }
+.field-action-controls > button:disabled { opacity: 1; background: #222e42; border-color: #35455e; color: #9baac1; cursor: default; }
+.field-action-controls > button[data-reset-property] { min-width: 70px; }
 #inspector .scope-badge, #selectedFitInfo, #fontOverrideNotice { display: none; }
 #inspector .editor-section > h3 { display: none; }
 .more-style > :not(summary) { margin-top: 8px; }
 #stylePanel .editor-footer .hint { display: none; }
-@media(max-width:600px) { .field-action { flex-wrap: wrap; } .field-action > label { flex-basis: 100%; } }
