@@ -229,8 +229,33 @@ $("vocals").onchange = () => {
   if (vocalsFile) status(`AI timing will listen to "${vocalsFile.name}". The video keeps the full song.`);
 };
 
-function loadMedia(file) {
+let mediaLoadToken = 0;
+async function loadMedia(file) {
   if (exportController) return status("Cancel the export before changing the source.");
+  const token = ++mediaLoadToken;
+  const candidateUrl = URL.createObjectURL(file), candidate = document.createElement("video");
+  candidate.preload = "auto";
+  candidate.muted = true;
+  let valid = false;
+  try {
+    valid = await new Promise(resolve => {
+      const finish = value => { clearTimeout(timer); candidate.onloadeddata = candidate.onerror = null; resolve(value); };
+      const timer = setTimeout(() => finish(false), 20000);
+      candidate.onloadeddata = () => finish(Number.isFinite(candidate.duration) && candidate.duration > 0);
+      candidate.onerror = () => finish(false);
+      candidate.src = candidateUrl;
+    });
+  } finally {
+    candidate.removeAttribute("src"); candidate.load();
+  }
+  if (!valid || token !== mediaLoadToken || exportController) {
+    URL.revokeObjectURL(candidateUrl);
+    if (!valid && token === mediaLoadToken) {
+      media.value = "";
+      status(`This browser cannot play ${file.name}. Try an MP4 video or an MP3 song.${mediaFile ? " Your previous source is still attached." : ""}`, 0);
+    }
+    return false;
+  }
   projectRevision++;
   linePlaybackEnd = null;
   if (tap) finishTapAlong(false);
@@ -245,7 +270,7 @@ function loadMedia(file) {
   mediaFile = file;
   savedMediaName = file.name;
   if (mediaUrl) URL.revokeObjectURL(mediaUrl);
-  mediaUrl = URL.createObjectURL(file);
+  mediaUrl = candidateUrl;
   const isAudio = file.type.startsWith("audio/") || /\.(mp3|wav|m4a|aac|ogg|oga|opus|flac)$/i.test(file.name);
   // A <video> element plays audio files too. For a song without video, the preview shows the
   // lyrics on black, the same way the exported video will look.
@@ -265,6 +290,7 @@ function loadMedia(file) {
       + (expectedName && expectedName !== file.name ? ` Previously expected "${expectedName}".` : "") + mismatchWarning());
   };
   video.onerror = () => status(`This browser cannot play ${file.name}. Try an MP4 video or an MP3 song.`, 0);
+  return true;
 }
 
 video.ontimeupdate = () => {
@@ -689,10 +715,10 @@ function renderPreview() {
   else if (!exportController && i >= 0 && !(blocks[selected] && isShown(selected) && video.currentTime >= blocks[selected].start && video.currentTime < blocks[selected].end)) {
     selected = i; renderInspector(); renderBlocks(); markSelectedClip();
   }
-  const active = blocks.filter((b, index) => isShown(index) && video.currentTime >= b.start && video.currentTime < b.end);
+  const active = mediaFile && video.readyState >= 2 ? blocks.filter((b, index) => isShown(index) && video.currentTime >= b.start && video.currentTime < b.end) : [];
   const bounds = getMediaBounds(), wrap = $("videoWrap").getBoundingClientRect();
   const captionScale = bounds.height / captionReferenceHeight(bounds);
-  $("gapNotice").classList.toggle("hidden", !video.paused || Boolean(exportController) || active.length > 0 || !blocks.length);
+  $("gapNotice").classList.toggle("hidden", !mediaFile || video.readyState < 2 || !video.paused || Boolean(exportController) || active.length > 0 || !blocks.length);
   $("previewSelected").disabled = !blocks[selected] || !mediaFile || Boolean(exportController);
   updateGlobalHandle();
   const key = JSON.stringify([active, style, bounds.width, bounds.height, bounds.left - wrap.left, bounds.top - wrap.top, selected, activeTab, Boolean(exportController), captionScale]);
@@ -1749,6 +1775,8 @@ video.addEventListener("ratechange", updatePlaybackRate);
 $("previewSelected").onclick = () => { if (blocks[selected] && mediaFile) { video.pause(); selectBlock(selected, true); } };
 video.addEventListener("volumechange", updatePlayhead);
 video.addEventListener("pause", renderPreview);
+video.addEventListener("loadeddata", renderPreview);
+video.addEventListener("emptied", renderPreview);
 video.addEventListener("seeked", renderPreview);
 
 $("timelineStart").onclick = () => { if (!video.src) return; video.currentTime = 0; updatePlayhead(); };
@@ -2492,6 +2520,7 @@ function showFileInField(input, file) {
 }
 
 function unloadMedia() {
+  mediaLoadToken++;
   projectRevision++;
   video.pause();
   video.onloadedmetadata = null;

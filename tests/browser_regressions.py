@@ -99,11 +99,31 @@ def main():
         test('startup and media loading', '''
           const video = document.getElementById('video');
           const bytes = await (await fetch('/fixture.wav')).arrayBuffer();
-          qa.loadMedia(new File([bytes], 'fixture.wav', {type:'audio/wav'}));
+          await qa.loadMedia(new File([bytes], 'fixture.wav', {type:'audio/wav'}));
           await qa.waitForMedia(video, 'loadedmetadata', () => video.readyState >= 1);
           assert(video.duration === 12, 'fixture duration');
           assert(document.getElementById('styleX'), 'global controls exist');
         ''')
+        test('FRESH01 failed replacement preserves source, position, filename and export readiness', '''
+          const video=document.getElementById('video');qa.reset([{text:'Keep',start:0,end:2}]);video.currentTime=1;await qa.waitForMedia(video,'seeked',()=>!video.seeking);
+          const src=video.src,state=qa.state(),duration=video.duration;
+          assert(await qa.loadMedia(new File(['corrupt'],'invalid.mp4',{type:'video/mp4'}))===false,'invalid source accepted');
+          assert(video.src===src&&video.duration===duration&&video.currentTime===1&&JSON.stringify(qa.state())===JSON.stringify(state),'failed replacement changed working state');
+          await video.play();video.pause();assert(video.readyState>=2,'old source no longer playable');
+          const canvas=document.createElement('canvas');canvas.width=64;canvas.height=36;const result=await qa.recordCanvasVideo(canvas,canvas.getContext('2d'),64,36,new AbortController().signal);assert(result.blob.size>32,'old source no longer exportable');
+          await qa.autosave(true);
+          const bytes=await(await fetch('/fixture.wav')).arrayBuffer();assert(await qa.loadMedia(new File([bytes],'valid-C.wav',{type:'audio/wav'}))===true,'valid replacement rejected');await qa.waitForMedia(video,'loadeddata',()=>video.readyState>=2);assert(qa.state().savedMediaName==='valid-C.wav'&&video.src!==src,'valid C not committed');
+          qa.unloadMedia();qa.reset([{text:'Zero A',start:0,end:2},{text:'Zero B',start:0,end:2}],{mediaName:''});assert(await qa.loadMedia(new File(['bad'],'empty-invalid.mp4',{type:'video/mp4'}))===false&&qa.state().savedMediaName==='','empty failure saved filename');
+          qa.renderPreview();assert(!document.querySelector('.subtitle-overlay')&&!document.getElementById('emptyStage').classList.contains('hidden'),'empty preview obstructed');
+          await qa.loadMedia(new File([bytes],'fixture.wav',{type:'audio/wav'}));await qa.waitForMedia(video,'loadeddata',()=>video.readyState>=2);qa.renderPreview();assert(document.querySelectorAll('.subtitle-overlay').length===2,'reattachment lost simultaneous captions');
+        ''')
+        for restored_start in [0,2]:
+            test('FRESH02 prepare restored overlapping cues', "qa.reset([{text:'Restore A',start:"+str(restored_start)+",end:4},{text:'Restore B',start:"+str(restored_start)+",end:4}],{mediaName:'fixture.wav'});await qa.loadMedia(new File(['bad'],'rejected-B.mp4',{type:'video/mp4'}));await qa.autosave(true);")
+            request('POST',f'/session/{session}/refresh',{})
+            test('FRESH02 actual reload hides captions until media is ready', '''
+              const video=document.getElementById('video');assert(qa.state().blocks.length===2&&qa.state().savedMediaName==='fixture.wav','restore lost cues or expected source');assert(!document.querySelector('.subtitle-overlay')&&!document.getElementById('emptyStage').classList.contains('hidden'),'restored captions obscure media prompt');
+              const bytes=await(await fetch('/fixture.wav')).arrayBuffer();await qa.loadMedia(new File([bytes],'fixture.wav',{type:'audio/wav'}));await qa.waitForMedia(video,'loadeddata',()=>video.readyState>=2);video.currentTime=qa.state().blocks[0].start;await qa.waitForMedia(video,'seeked',()=>!video.seeking);qa.renderPreview();assert(document.querySelectorAll('.subtitle-overlay').length===2,'reattachment did not restore both captions');
+            ''')
         test('319-LS13 239, 240, 241 and 300 short split cues commit at their generated precision', '''
           for(const count of [239,240,241,300]){
             qa.reset([],{lyrics:Array.from({length:count},(_,i)=>'QA cue '+(i+1)).join(String.fromCharCode(10))});
@@ -121,7 +141,7 @@ def main():
         request('POST',f'/session/{session}/refresh',{})
         test('319-LS13 short cues and extra inserted lines survive actual reload', '''
           assert(qa.state().blocks.length===305&&qa.state().blocks.slice(0,300).every(b=>b.end>b.start&&b.end-b.start<.041),'reload lost short or extra cues');
-          const bytes=await (await fetch('/fixture.wav')).arrayBuffer(),video=document.getElementById('video');qa.loadMedia(new File([bytes],'fixture.wav',{type:'audio/wav'}));await qa.waitForMedia(video,'loadedmetadata',()=>video.readyState>=1);
+          const bytes=await (await fetch('/fixture.wav')).arrayBuffer(),video=document.getElementById('video');await qa.loadMedia(new File([bytes],'fixture.wav',{type:'audio/wav'}));await qa.waitForMedia(video,'loadedmetadata',()=>video.readyState>=1);
           qa.reset([],{lyrics:Array.from({length:300},(_,i)=>'QA cue '+(i+1)).join(String.fromCharCode(10))});document.getElementById('manualTiming').click();
           const row=document.querySelector('[data-manual-row="100"]');row.click();const end=row.querySelector('[data-manual-end]');end.value='4.1';end.dispatchEvent(new Event('input',{bubbles:true}));
           const prefix=qa.state().manualDraft.slice(0,101);document.getElementById('refreshManualTiming').click();const resplit=qa.state().manualDraft;
@@ -130,9 +150,9 @@ def main():
           document.getElementById('manualNext').click();assert(!qa.state().blocks.length&&JSON.stringify(qa.state().manualDraft)===JSON.stringify(bad)&&document.getElementById('status').textContent.includes('Line 1: enter numeric'),'invalid draft was mutated or got a misleading error');
           start.value='0';start.dispatchEvent(new Event('input',{bubbles:true}));document.getElementById('manualNext').click();assert(qa.state().blocks.length===300,'valid re-split draft was rejected');
           const short=bytes.slice(0,44+4*8000*2),header=new DataView(short);header.setUint32(4,short.byteLength-8,true);header.setUint32(40,short.byteLength-44,true);
-          qa.loadMedia(new File([short],'four-seconds.wav',{type:'audio/wav'}));await qa.waitForMedia(video,'loadedmetadata',()=>video.readyState>=1);assert(video.duration===4,'4-second fixture failed');
+          await qa.loadMedia(new File([short],'four-seconds.wav',{type:'audio/wav'}));await qa.waitForMedia(video,'loadedmetadata',()=>video.readyState>=1);assert(video.duration===4,'4-second fixture failed');
           for(const count of [80,81]){qa.reset([],{lyrics:Array.from({length:count},(_,i)=>'Short '+i).join(String.fromCharCode(10))});document.getElementById('manualTiming').click();document.getElementById('manualNext').click();assert(qa.state().blocks.length===count&&qa.state().blocks.at(-1).end===4,'duration-specific threshold remains');}
-          qa.loadMedia(new File([bytes],'fixture.wav',{type:'audio/wav'}));await qa.waitForMedia(video,'loadedmetadata',()=>video.readyState>=1);
+          await qa.loadMedia(new File([bytes],'fixture.wav',{type:'audio/wav'}));await qa.waitForMedia(video,'loadedmetadata',()=>video.readyState>=1);
           window.scrollTo({top:0,behavior:'instant'});
         ''')
         test('LS-01/16 saved timings, position bounds and legacy migration', '''
@@ -212,7 +232,7 @@ def main():
         test('LS-15 draft restored after reload', '''
           assert(qa.state().manualDraft[0].text==='QA DRAFT ONLY','reload dropped draft');
           assert(document.querySelector('[data-manual-text="0"]').value==='QA DRAFT ONLY','draft editor not restored');
-          const bytes=await(await fetch('/fixture.wav')).arrayBuffer();qa.loadMedia(new File([bytes],'fixture.wav',{type:'audio/wav'}));
+          const bytes=await(await fetch('/fixture.wav')).arrayBuffer();await qa.loadMedia(new File([bytes],'fixture.wav',{type:'audio/wav'}));
           await qa.waitForMedia(document.getElementById('video'),'loadedmetadata',()=>document.getElementById('video').readyState>=1);
         ''')
         test('R3 global inheritance, cue override, drag and undo', '''
@@ -327,7 +347,7 @@ def main():
           document.getElementById('refreshManualTiming').onclick();
           assert(JSON.stringify(qa.state().manualDraft)===before,'unverified re-split changed draft');
           assert(document.getElementById('manualNext').disabled,'unverified commit enabled');
-          const bytes=await(await fetch('/fixture.wav')).arrayBuffer();qa.loadMedia(new File([bytes],'fixture.wav',{type:'audio/wav'}));
+          const bytes=await(await fetch('/fixture.wav')).arrayBuffer();await qa.loadMedia(new File([bytes],'fixture.wav',{type:'audio/wav'}));
           await qa.waitForMedia(document.getElementById('video'),'loadedmetadata',()=>document.getElementById('video').readyState>=1);
           assert(!document.getElementById('refreshManualTiming').disabled,'verified re-split stayed disabled');
         ''')
@@ -604,7 +624,7 @@ def main():
           // Pinning encoded bytes avoids MediaRecorder startup/decoding flakiness in the test itself.
           const fixture=await(await fetch('/tests/fixtures/clock.webm')).arrayBuffer();
           const file=new File([fixture],'clock.webm',{type:'video/webm'});window.qaFixture=file;
-          qa.loadMedia(file);const video=document.getElementById('video');
+          await qa.loadMedia(file);const video=document.getElementById('video');
           await qa.waitForMedia(video,'loadeddata',()=>video.readyState>=2);
           qa.reset([{text:'OPEN',start:0,end:.1},{text:'BETA',start:.5,end:1.4},{text:'ALPHA',start:.55,end:1.45}]);
           const canvas=document.createElement('canvas');canvas.width=320;canvas.height=180;
@@ -709,7 +729,7 @@ def main():
             if(performance.now()>limit)throw Error('recording did not finish');await new Promise(r=>setTimeout(r,100));
           }
           assert(document.getElementById('media').disabled,'source picker is unlocked');
-          qa.loadMedia(new File(['bad'],'replacement.mp4',{type:'video/mp4'}));
+          await qa.loadMedia(new File(['bad'],'replacement.mp4',{type:'video/mp4'}));
           assert(qa.state().savedMediaName===originalName,'source changed during export');
           document.getElementById('cancelExport').click();await job;restore();
           assert(!button.disabled && !document.getElementById('media').disabled,'cancel did not unlock');
@@ -870,7 +890,7 @@ def main():
                 await enc.writeFile('motion.ivf',new Uint8Array(await frames.blob.arrayBuffer()));
                 assert(await enc.exec(['-y','-i','motion.ivf','-i','motion-tone.wav','-c:v','libx264','-preset','ultrafast','-crf','18','-pix_fmt','yuv420p','-c:a','aac','-t','2','motion-source.mp4'])===0,'motion fixture mux failed');
                 const source=await enc.readFile('motion-source.mp4');await fetch('/motion-'+fps+'-source.mp4',{method:'POST',body:source});
-                qa.loadMedia(new File([source],'motion-'+fps+'.mp4',{type:'video/mp4'}));await qa.waitForMedia(video,'loadeddata',()=>video.readyState>=2);
+                await qa.loadMedia(new File([source],'motion-'+fps+'.mp4',{type:'video/mp4'}));await qa.waitForMedia(video,'loadeddata',()=>video.readyState>=2);
                 qa.reset([{text:'Opening',start:0,end:.2},{text:'Later',start:1,end:1.5}],{style:{size:24,y:80}});
                 document.getElementById('exportFps').value='source';document.getElementById('exportFps').dispatchEvent(new Event('change'));
                 const captured=qa.captureExport();await document.getElementById('exportVideo').onclick({preventDefault(){},stopPropagation(){}});const result=captured.get();captured.restore();assert(result,'motion export failed: '+document.getElementById('status').textContent);
@@ -897,7 +917,7 @@ def main():
               await enc.writeFile('width-source.webm',new Uint8Array(await window.qaFixture.arrayBuffer()));
               for(const [width,height] of [[320,180],[180,320]]){
                 assert(await enc.exec(['-y','-i','width-source.webm','-vf','scale='+width+':'+height+',setsar=1','-t','0.8','-an','-c:v','libx264','-preset','ultrafast','width-source.mp4'])===0,'width fixture failed: '+widthLogs.slice(-15).join(' '));
-                const source=await enc.readFile('width-source.mp4');qa.loadMedia(new File([source],'width-source.mp4',{type:'video/mp4'}));await qa.waitForMedia(video,'loadeddata',()=>video.readyState>=2);
+                const source=await enc.readFile('width-source.mp4');await qa.loadMedia(new File([source],'width-source.mp4',{type:'video/mp4'}));await qa.waitForMedia(video,'loadeddata',()=>video.readyState>=2);
                 for(const box of [false,true]){
                   qa.reset([{text:'Hi',start:0,end:.4,width:100},{text:'Բարև English caption wrapping across the entire picture frame',start:.4,end:.8,width:100}],{style:{size:24,x:50,y:50,box,boxColor:'#ff0000',boxOpacity:1}});
                   await qa.waitForFonts();
@@ -923,7 +943,7 @@ def main():
               await enc.writeFile('fit-source.webm',new Uint8Array(await window.qaFixture.arrayBuffer()));
               for(const [width,height] of [[640,360],[360,640]]){
                 assert(await enc.exec(['-y','-i','fit-source.webm','-vf','scale='+width+':'+height+',setsar=1','-t','0.8','-an','-c:v','libx264','-preset','ultrafast','fit-source.mp4'])===0,'fit fixture failed');
-                qa.loadMedia(new File([await enc.readFile('fit-source.mp4')],'fit-source.mp4',{type:'video/mp4'}));await qa.waitForMedia(video,'loadeddata',()=>video.readyState>=2);
+                await qa.loadMedia(new File([await enc.readFile('fit-source.mp4')],'fit-source.mp4',{type:'video/mp4'}));await qa.waitForMedia(video,'loadeddata',()=>video.readyState>=2);
                 qa.reset([{text:'Բարև · TEST 123',start:0,end:.8,width:40}],{style:{font:'webstart',weight:800,italic:false,size:36,y:50}});await qa.waitForFonts();qa.renderPreview();
                 const plain=document.querySelector('.subtitle-overlay').textContent;qa.setActiveTab('style');document.getElementById('styleBox').checked=true;document.getElementById('styleBox').dispatchEvent(new Event('change',{bubbles:true}));
                 assert(document.querySelector('.subtitle-overlay').textContent===plain,'background changed actual '+width+' preview wrapping');
@@ -965,7 +985,7 @@ def main():
                 const code=await encoder.exec(['-y','-i','qa-clock.webm',...variant.args,'-c:v','libx264','-preset','ultrafast','-pix_fmt','yuv420p','-c:a','aac',filename]);
                 assert(code===0,'fixture failed '+variant.name);
                 const bytes=await encoder.readFile(filename);const file=new File([bytes],filename,{type:'video/mp4'});
-                qa.loadMedia(file);const video=document.getElementById('video');
+                await qa.loadMedia(file);const video=document.getElementById('video');
                 await qa.waitForMedia(video,'loadeddata',()=>video.readyState>=2);
                 const total=video.duration;
                 if(variant.portrait)assert(video.videoWidth%2===1,'portrait fixture did not reproduce odd display width: '+video.videoWidth);
@@ -997,13 +1017,14 @@ def main():
               await encoder.deleteFile('qa-clock.webm');
             ''')
         test('LS-02 unreadable media releases export lock', '''
-          qa.loadMedia(new File(['unreadable'],'bad.mp4',{type:'video/mp4'}));
+          qa.unloadMedia();
+          await qa.loadMedia(new File(['unreadable'],'bad.mp4',{type:'video/mp4'}));
           await new Promise(r=>setTimeout(r,500));
           // Disable modal alert in this automated failure-path test.
           window.alert=()=>{};
           await document.getElementById('exportVideo').onclick({preventDefault(){},stopPropagation(){}});
           assert(!document.getElementById('exportVideo').disabled && !document.getElementById('clearAll').disabled,'export stayed locked');
-          assert(document.getElementById('status').textContent.includes('Export error'),'missing media error');
+          assert(document.getElementById('status').textContent.includes('Choose a video or song first'),'missing media error');
         ''')
         test('602-LS11 recovery times survive unchanged autosaves, legacy data and new writers', '''
           const {SessionStore}=await import('/session-store.js');const key='qa.recovery-time.'+crypto.randomUUID(),stamp='2001-01-01T01:02:03.000Z';
