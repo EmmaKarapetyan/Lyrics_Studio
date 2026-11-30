@@ -156,6 +156,11 @@ function restoreBlocks(state) {
   if (saved.page) restorePage(saved.page); // a step saved by Clear (see pageSnapshot)
   if (selected >= blocks.length) selected = blocks.length - 1;
   renderAll();
+  // A numeric field can retain focus across history navigation. Its next edit
+  // must start from the restored project, not from an earlier focus session.
+  styleEditTarget = null;
+  fieldSnapshot = null;
+  numberFieldEdits.get(document.activeElement)?.();
 }
 
 // Going back to a step saved by Clear must save the whole page too, so Redo can clear it again.
@@ -1062,10 +1067,14 @@ function bindTimeField(input, cue, key) {
   };
 }
 
+// These controls edit the project live, so their Undo belongs to project history.
+const numberFieldEdits = new WeakMap();
 // Apply only valid numbers while typing; on blur show the exact committed value.
 function bindBoundedNumber(input, { min, max, get, apply, digits = 0 }) {
   let beforeEdit = null, undoSaved = false;
-  input.addEventListener("focus", () => { beforeEdit = snapshot(); undoSaved = false; });
+  const restart = () => { beforeEdit = snapshot(); undoSaved = false; };
+  numberFieldEdits.set(input, restart);
+  input.addEventListener("focus", restart);
   const commit = value => {
     if (input.closest("#inspector") && !undoSaved) { pushUndo(beforeEdit || snapshot()); undoSaved = true; }
     apply(value);
@@ -1084,6 +1093,7 @@ function bindBoundedNumber(input, { min, max, get, apply, digits = 0 }) {
     const value = input.value.trim() && Number.isFinite(number) ? Number(Math.max(min, Math.min(max, number)).toFixed(digits)) : get();
     if (value !== get()) commit(value);
     input.value = String(get()); fieldError(input); updateStyleFeedback();
+    restart();
   };
   input.onchange = finish; input.onblur = finish;
 }
@@ -1751,6 +1761,29 @@ video.addEventListener("seeked", () => {
 });
 
 $("previewPlay").onclick = togglePlay;
+// Track the whole image gesture, including captured caption drags. The controls
+// live outside videoWrap, and the position handle is explicitly excluded.
+let previewImageGesture = null;
+const previewImage = $("videoWrap");
+previewImage.addEventListener("pointerdown", e => {
+  previewImageGesture = e.isPrimary && e.button === 0 && !e.target.closest("button,input,select,textarea,a,summary,[role=button]")
+    ? { id: e.pointerId, x: e.clientX, y: e.clientY, moved: false } : null;
+}, true);
+previewImage.addEventListener("pointermove", e => {
+  const gesture = previewImageGesture;
+  if (gesture?.id === e.pointerId && Math.hypot(e.clientX - gesture.x, e.clientY - gesture.y) >= 3) gesture.moved = true;
+}, true);
+previewImage.addEventListener("pointercancel", () => { previewImageGesture = null; }, true);
+window.addEventListener("pointerup", () => { previewImageGesture = null; });
+window.addEventListener("pointercancel", () => { previewImageGesture = null; });
+previewImage.addEventListener("pointerup", e => {
+  const gesture = previewImageGesture;
+  previewImageGesture = null;
+  if (!gesture || gesture.id !== e.pointerId || gesture.moved || Math.hypot(e.clientX - gesture.x, e.clientY - gesture.y) >= 3) return;
+  if (exportController || tap || scrubbing || drag?.moved) return;
+  const rect = previewImage.getBoundingClientRect();
+  if (e.clientX >= rect.left && e.clientX <= rect.right && e.clientY >= rect.top && e.clientY <= rect.bottom) togglePlay();
+}, true);
 $("previewSeek").oninput = e => {
   if (!mediaFile || !Number.isFinite(video.duration)) return;
   linePlaybackEnd = null; video.currentTime = Math.max(0, Math.min(video.duration, Number(e.target.value)));
@@ -2721,17 +2754,17 @@ window.addEventListener("keydown", e => {
   const typing = el && (["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName) || el.isContentEditable);
   const key = (e.key || "").toLowerCase();
   if ((e.ctrlKey || e.metaKey) && !e.altKey && (key === "z" || key === "y")) {
-    if (typing) return; // text fields keep their own undo
+    if (typing && !numberFieldEdits.has(el)) return; // text fields keep their own undo
     e.preventDefault();
     if (key === "y" || e.shiftKey) redo(); else undo();
     return;
   }
   if (el?.closest?.("button, a, summary, [role=button]")) return;
   if (typing || e.ctrlKey || e.metaKey || e.altKey) return;
-  if (el?.tagName === "VIDEO") return; // the video's own controls handle keys while it has focus
+  if (el?.tagName === "VIDEO" && el.controls) return;
   if (e.code === "Space") {
     e.preventDefault();
-    togglePlay();
+    if (!e.repeat && !drag && !scrubbing && !previewImageGesture) togglePlay();
   } else if (e.code === "Delete" || e.code === "Backspace") {
     if (selected >= 0) {
       e.preventDefault();

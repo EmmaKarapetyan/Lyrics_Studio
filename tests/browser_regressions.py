@@ -104,6 +104,8 @@ def main():
           assert(video.duration === 12, 'fixture duration');
           assert(document.getElementById('styleX'), 'global controls exist');
         ''')
+        from editor_interaction_checks import run as check_editor_interactions
+        check_editor_interactions(request, js, test, keys, session)
         test('FRESH01 failed replacement preserves source, position, filename and export readiness', '''
           const video=document.getElementById('video');qa.reset([{text:'Keep',start:0,end:2}]);video.currentTime=1;await qa.waitForMedia(video,'seeked',()=>!video.seeking);
           const src=video.src,state=qa.state(),duration=video.duration;

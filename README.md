@@ -125,6 +125,10 @@ Recovery copies are immutable: later edits and normalization create a new versio
 
 ### Keyboard shortcuts
 
+Click or tap the preview image to play or pause. Caption drags, scrubbing and preview controls do not trigger image playback. Space also toggles playback when you are not typing; focused buttons retain their normal keyboard actions.
+
+Box Width and other numeric style controls use project Undo/Redo even while focused, restoring both the committed value and the preview. Text fields retain native text Undo.
+
 | Key | Action |
 |---|---|
 | Space | Play or pause |
@@ -133,7 +137,7 @@ Recovery copies are immutable: later edits and normalization create a new versio
 | Delete or Backspace | Delete the selected line |
 | Space or Enter (hold) | During Tap along: the line is being sung |
 | Esc | During Tap along: stop |
-| Ctrl+Z / Ctrl+Y | Undo or redo |
+| Ctrl+Z / Ctrl+Y or Ctrl+Shift+Z | Undo or redo |
 | Ctrl + mouse wheel | Zoom the timeline (with the pointer over it) |
 | Alt (hold while dragging) | Drag a line or edge without snapping |
 | Tab to a timeline clip, then Enter / Space | Select the named clip and seek to it |
@@ -167,7 +171,7 @@ GitHub Pages publishes the editor from `main`:
 
 - Public editor: https://emmakarapetyan.github.io/Lyrics_Studio/
 
-The former `/preview/qa-v2/` site is retired and is not included in the deployment artifact. Only pushes to `main` trigger automatic deployment. The `fix/qa-v2` source branch and production backup remain available in Git. Cache versions cover all JavaScript modules.
+The QA editor is available at https://emmakarapetyan.github.io/Lyrics_Studio/preview/qa-v2/ and is built from `fix/qa-v2`. Pushes to that branch publish its changes only under the preview path; the public root is rebuilt from `main` without candidate changes. The preview has a revision banner and isolated browser autosaves. The production backup remains available in Git. Cache versions cover all JavaScript modules.
 
 ### Regression checks
 
