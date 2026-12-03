@@ -290,7 +290,7 @@ async function loadMedia(file) {
     renderAll();
     status((blocks.length
       ? `${file.name} is ready. Your ${blocks.length} lines are on the timeline.`
-      : `${file.name} is ready (${fmt(video.duration)}). Paste the lyrics, then time them.`)
+      : `${file.name} is ready (${fmt(video.duration)}). Paste lyrics or use Time with AI to transcribe Armenian vocals.`)
       + (clearedVocals ? " The vocals-only file was cleared because the song changed." : "")
       + (expectedName && expectedName !== file.name ? ` Previously expected "${expectedName}".` : "") + mismatchWarning());
   };
@@ -975,9 +975,9 @@ function linesFromSpans(lines, ranges, spans, secondsPerFrame) {
 $("generate").onclick = async () => {
   if (!mediaFile) return status("Choose a video or audio file first.");
   const lines = lyricLines();
-  if (!lines.length) return status("Paste the lyrics first.");
+  const transcribe = !lyrics.value.trim();
   const { tokens, ranges, unsupported } = tokenizeLines(lines);
-  if (!tokens.length) return status("AI timing supports Latin, Armenian and Cyrillic letters. Use Tap along or Split evenly for these lyrics.");
+  if (!transcribe && !tokens.length) return status("AI timing supports Latin, Armenian and Cyrillic letters. Use Tap along or Split evenly for these lyrics.");
   if (!confirmReplace()) return;
   setTimingButtonsDisabled(true);
   aiBusy = true;
@@ -985,6 +985,27 @@ $("generate").onclick = async () => {
   const stale = () => revision !== projectRevision || inputLyrics !== lyrics.value || inputFile !== (vocalsFile || mediaFile);
 
   try {
+    if (transcribe) {
+      await waitForMedia(video, "loadedmetadata", () => video.readyState >= 1);
+      const pcm = await extractMono16k(inputFile);
+      if (stale()) return status("Transcription discarded because the project changed.");
+      status("Starting Armenian recognition (72 MB on first use)…", 40);
+      const { lines: transcript } = await workerRequest({ type: "transcribe", pcm }, p =>
+        status(`Transcribing Armenian vocals… ${Math.round(100 * p.done)}%`, 40 + 58 * p.done));
+      if (stale()) return status("Transcription discarded because the project changed.");
+      const cues = transcript.filter(cue => cue.start < duration()).map(cue => ({
+        ...cue, end: Math.min(cue.end, duration()), id: crypto.randomUUID()
+      }));
+      if (!cues.length) return status("No Armenian words recognized. Try a clearer vocal track or paste lyrics.");
+      pushUndo();
+      blocks = cues;
+      lyrics.value = cues.map(cue => cue.text).join("\n");
+      normalizeBlocks();
+      selected = 0;
+      renderAll();
+      revealPreview();
+      return status(`Generated ${blocks.length} Armenian caption lines. Play the song to review the words and timing.`, 100);
+    }
     await loadAligner();
     if (stale()) return status("AI result discarded because the source or project changed.");
     await waitForMedia(video, "loadedmetadata", () => video.readyState >= 1);

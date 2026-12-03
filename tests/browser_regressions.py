@@ -63,6 +63,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--driver', required=True); parser.add_argument('--chrome', default=r'C:\Program Files\Google\Chrome\Application\chrome.exe')
     parser.add_argument('--mp4', action='store_true', help='Also download FFmpeg WASM and test full MP4 conversion')
+    parser.add_argument('--armenian-sample', type=Path, help='Run the real transcription check with an Armenian WAV file')
     args = parser.parse_args()
     ARTIFACTS.mkdir(exist_ok=True)
     server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), functools.partial(Handler, directory=str(ROOT)))
@@ -93,9 +94,26 @@ def main():
             except Exception: time.sleep(.2)
         capabilities = {'browserName': 'chrome', 'goog:chromeOptions': {'binary': args.chrome, 'args': ['--headless=new', '--no-sandbox', '--window-size=1500,1050', '--autoplay-policy=no-user-gesture-required', '--user-data-dir=' + str(ARTIFACTS / 'chrome-profile')],
                          'prefs': {'download.default_directory': str(ARTIFACTS)}}, 'goog:loggingPrefs': {'browser': 'ALL'}}
+        if args.armenian_sample:
+            capabilities['goog:chromeOptions']['args'] = [a for a in capabilities['goog:chromeOptions']['args'] if not a.startswith('--user-data-dir=')]
         session = request('POST', '/session', {'capabilities': {'alwaysMatch': capabilities}})['sessionId']
         request('POST', f'/session/{session}/timeouts', {'script': 120000})
         request('POST', f'/session/{session}/url', {'url': f'http://127.0.0.1:{server.server_port}/'})
+        if args.armenian_sample:
+            encoded = json.dumps(base64.b64encode(args.armenian_sample.read_bytes()).decode())
+            test('Armenian audio produces editable timed captions and supports Undo/Redo', '''
+                qa.reset([]);
+                const bytes = Uint8Array.from(atob(''' + encoded + '''), c => c.charCodeAt(0));
+                await qa.loadMedia(new File([bytes], 'armenian.wav', {type:'audio/wav'}));
+                await document.getElementById('generate').onclick();
+                const {blocks, lyrics} = qa.state();
+                assert(blocks.length && /[\u0531-\u0587]/u.test(lyrics), document.getElementById('status').textContent);
+                assert(lyrics === blocks.map(b => b.text).join(String.fromCharCode(10)), 'lyrics differ from captions');
+                assert(blocks.every((b,i) => b.end > b.start && (!i || b.start >= blocks[i-1].end)), 'invalid times');
+                qa.undo(); assert(!qa.state().lyrics && !qa.state().blocks.length, 'undo');
+                qa.redo(); assert(qa.state().lyrics === lyrics, 'redo');
+            ''')
+            return
         test('startup and media loading', '''
           const video = document.getElementById('video');
           const bytes = await (await fetch('/fixture.wav')).arrayBuffer();

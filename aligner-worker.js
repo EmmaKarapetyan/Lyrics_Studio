@@ -58,6 +58,12 @@ async function letterProbabilities(pcm) {
 
 self.onmessage = async ({ data }) => {
   try {
+    if (data.type === "transcribe") {
+      const { transcribe } = await import("./transcribe.js");
+      const lines = await transcribe(data.pcm, done => self.postMessage({ type: "progress", done }));
+      self.postMessage({ type: "done", lines });
+      return;
+    }
     await load();
     if (data.type === "load") {
       self.postMessage({ type: "done" });
