@@ -28,6 +28,9 @@ async function load() {
   }
   const session = await ort.InferenceSession.create(await weights.arrayBuffer(), { executionProviders: ["wasm"] });
   const letters = tokens.flatMap((letter, id) => /^[ա-ֆևԱ-Ֆ]$/u.test(letter) ? [{ letter, id }] : []);
+  // Restrict the frame search itself so a foreign letter cannot beat an Armenian candidate.
+  const armenianTokens = tokens.flatMap((token, id) =>
+    /^[\p{Script=Armenian}0-9 .,!?;:«»“”"'’()…—–-]$/u.test(token) ? [id] : []);
   const response = await fetch(new URL("./armenian-words.txt", import.meta.url));
   if (!response.ok) throw Error("The Armenian vocabulary could not be loaded. Please retry.");
   const words = new Map();
@@ -36,7 +39,7 @@ async function load() {
     const [word, count] = entry.trim().split(" ");
     words.set(word, Number(count));
   }
-  return { session, tokens, words, letters };
+  return { session, tokens, words, letters, armenianTokens };
 }
 
 // Omnilingual ASR takes normalized waveform samples.
@@ -49,7 +52,7 @@ function waveform(samples) {
 
 export async function transcribe(pcm, progress) {
   recognizer ??= load().catch(error => { recognizer = null; throw error; });
-  const { session, tokens, words, letters } = await recognizer;
+  const { session, tokens, words, letters, armenianTokens } = await recognizer;
   const lines = [];
   let previous = -1, lastTokenEnd = -1, space = false;
   // Keep context on both sides, aligned to the model's 20 ms output frames.
@@ -62,8 +65,8 @@ export async function transcribe(pcm, progress) {
       const [, frames, classes] = logits.dims;
       for (let f = (start - offset) / FRAME_SAMPLES; f < frames && offset + f * FRAME_SAMPLES < stop; f++) {
         const scores = logits.data.subarray(f * classes, (f + 1) * classes);
-        let id = 0;
-        for (let k = 1; k < classes; k++) if (scores[k] > scores[id]) id = k;
+        let id = 0; // Always allow the CTC blank (no new character).
+        for (const k of armenianTokens) if (scores[k] > scores[id]) id = k;
         const t = (offset + f * FRAME_SAMPLES) / RATE;
         const repeated = id === previous;
         previous = id;

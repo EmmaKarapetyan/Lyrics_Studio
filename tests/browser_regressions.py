@@ -107,6 +107,8 @@ def main():
                 await qa.loadMedia(new File([bytes], 'armenian.wav', {type:'audio/wav'}));
                 await document.getElementById('generate').onclick();
                 const {blocks, lyrics} = qa.state();
+                const letters = [...lyrics].filter(ch => /\\p{L}/u.test(ch));
+                assert(letters.length && letters.every(ch => /\\p{Script=Armenian}/u.test(ch)), 'foreign letter in Armenian captions');
                 assert(blocks.length && /[\u0531-\u0587]/u.test(lyrics), document.getElementById('status').textContent);
                 assert(lyrics === blocks.map(b => b.text).join(String.fromCharCode(10)), 'lyrics differ from captions');
                 assert(blocks.every((b,i) => b.end > b.start && (!i || b.start >= blocks[i-1].end)), 'invalid times');
