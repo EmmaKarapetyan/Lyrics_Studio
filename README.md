@@ -27,7 +27,7 @@ It is free and needs no account. Your video or song never leaves your device: th
 
 #### Time with AI
 
-For Armenian vocals, load your song or video, leave **Lyrics** empty and click **Time with AI**. The browser downloads the [NVIDIA Armenian FastConformer model (OpenVoiceOS ONNX export, CC BY 4.0)](https://huggingface.co/OpenVoiceOS/stt_hy_fastconformer_hybrid_large_pc_onnx) on first use (about 590 MB). Audio stays on your device. Review the generated words and times in the editor. This speech model can mishear singing, especially over instruments. You can supply the optional isolated vocal track for a clearer signal. Undo restores the previous captions and lyrics.
+For Armenian vocals, load your song or video, leave **Lyrics** empty and click **Time with AI**. The browser downloads the [Meta Omnilingual ASR CTC 300M v2 (INT8 ONNX, Apache 2.0)](https://huggingface.co/esigoing/orbit-align-v2/tree/e8e9c273ae261135d6a0fc81767acb6c91318eb7) on first use (about 366 MB). Audio stays on your device. Review the generated words and times in the editor. This speech model can mishear singing, especially over instruments. You can supply the optional isolated vocal track for a clearer signal. Undo restores the previous captions and lyrics.
 
 For lyrics you already have:
 

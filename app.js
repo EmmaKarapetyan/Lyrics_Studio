@@ -989,7 +989,7 @@ $("generate").onclick = async () => {
       await waitForMedia(video, "loadedmetadata", () => video.readyState >= 1);
       const pcm = await extractMono16k(inputFile);
       if (stale()) return status("Transcription discarded because the project changed.");
-      status("Starting Armenian recognition (about 590 MB on first use)…", 40);
+      status("Starting Armenian recognition (about 366 MB on first use)…", 40);
       const { lines: transcript } = await workerRequest({ type: "transcribe", pcm }, p =>
         status(`Transcribing Armenian vocals… ${Math.round(100 * p.done)}%`, 40 + 58 * p.done));
       if (stale()) return status("Transcription discarded because the project changed.");
