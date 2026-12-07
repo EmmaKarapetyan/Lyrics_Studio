@@ -74,5 +74,12 @@ export async function transcribe(pcm, progress) {
     } else { previous = -1; space = true; }
     progress(stop / pcm.length);
   }
+  for (const line of lines) line.text = correctArmenianSpelling(line.text);
   return lines;
+}
+
+// Fix the reported բ/վ confusion only in known forms of շնորհավորել.
+function correctArmenianSpelling(text) {
+  return text.replace(/(?<![\p{L}\p{M}\p{N}])շնորհաբոր(?:ում|ել|եմ|ես|ենք|եք|են)(?![\p{L}\p{M}\p{N}])/giu,
+    word => word.replace(/բ/iu, letter => letter === "Բ" ? "Վ" : "վ"));
 }
