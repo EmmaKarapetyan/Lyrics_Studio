@@ -75,7 +75,7 @@ def main():
         data = json.dumps(payload).encode() if payload is not None else None
         req = urllib.request.Request('http://127.0.0.1:9517' + route, data=data, method=method, headers={'Content-Type': 'application/json'})
         try:
-            with urllib.request.urlopen(req, timeout=180) as response: result = json.load(response)['value']
+            with urllib.request.urlopen(req, timeout=660 if args.armenian_sample else 180) as response: result = json.load(response)['value']
         except urllib.error.HTTPError as err: raise RuntimeError(err.read().decode()) from err
         if isinstance(result, dict) and 'error' in result: raise RuntimeError(result)
         return result
@@ -97,7 +97,7 @@ def main():
         if args.armenian_sample:
             capabilities['goog:chromeOptions']['args'] = [a for a in capabilities['goog:chromeOptions']['args'] if not a.startswith('--user-data-dir=')]
         session = request('POST', '/session', {'capabilities': {'alwaysMatch': capabilities}})['sessionId']
-        request('POST', f'/session/{session}/timeouts', {'script': 120000})
+        request('POST', f'/session/{session}/timeouts', {'script': 600000 if args.armenian_sample else 120000})
         request('POST', f'/session/{session}/url', {'url': f'http://127.0.0.1:{server.server_port}/'})
         if args.armenian_sample:
             encoded = json.dumps(base64.b64encode(args.armenian_sample.read_bytes()).decode())
