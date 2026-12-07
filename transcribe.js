@@ -27,7 +27,16 @@ async function load() {
     if (entry) tokens[Number(entry[2])] = entry[1];
   }
   const session = await ort.InferenceSession.create(await weights.arrayBuffer(), { executionProviders: ["wasm"] });
-  return { session, tokens };
+  const letters = tokens.flatMap((letter, id) => /^[ա-ֆևԱ-Ֆ]$/u.test(letter) ? [{ letter, id }] : []);
+  const response = await fetch(new URL("./armenian-words.txt", import.meta.url));
+  if (!response.ok) throw Error("The Armenian vocabulary could not be loaded. Please retry.");
+  const words = new Map();
+  for (const entry of (await response.text()).split("\n")) {
+    if (!entry || entry.startsWith("#")) continue;
+    const [word, count] = entry.trim().split(" ");
+    words.set(word, Number(count));
+  }
+  return { session, tokens, words, letters };
 }
 
 // Omnilingual ASR takes normalized waveform samples.
@@ -40,7 +49,7 @@ function waveform(samples) {
 
 export async function transcribe(pcm, progress) {
   recognizer ??= load().catch(error => { recognizer = null; throw error; });
-  const { session, tokens } = await recognizer;
+  const { session, tokens, words, letters } = await recognizer;
   const lines = [];
   let previous = -1, lastTokenEnd = -1, space = false;
   // Keep context on both sides, aligned to the model's 20 ms output frames.
@@ -66,7 +75,18 @@ export async function transcribe(pcm, progress) {
           if (!line || (space && (t - lastTokenEnd > .8 || line.text.length >= 36 || t - line.start >= 5))) {
             line = { text: "", start: t, end: t }; lines.push(line);
           }
-          line.text += (space && line.text ? " " : "") + piece;
+          if (space && line.text) line.text += " ";
+          if (/^[ա-ֆևԱ-Ֆ]$/u.test(piece)) {
+            const choices = letters.filter(({ letter, id: other }) =>
+              other !== id && scores[id] - scores[other] < 2.5 &&
+              (piece === piece.toUpperCase()) === (letter === letter.toUpperCase()));
+            if (choices.length) {
+              line.alternatives ??= new Map();
+              line.alternatives.set(line.text.length, choices.map(({ letter, id: other }) =>
+                ({ letter, cost: scores[id] - scores[other] })));
+            }
+          }
+          line.text += piece;
           space = false;
         }
         lastTokenEnd = line.end = Math.min(t + FRAME_SAMPLES / RATE, pcm.length / RATE);
@@ -74,12 +94,29 @@ export async function transcribe(pcm, progress) {
     } else { previous = -1; space = true; }
     progress(stop / pcm.length);
   }
-  for (const line of lines) line.text = correctArmenianSpelling(line.text);
-  return lines;
+  return lines.map(({ text, alternatives, start, end }) => ({
+    text: rescoreWords(text, alternatives, words), start, end
+  }));
 }
 
-// Fix the reported բ/վ confusion only in known forms of շնորհավորել.
-function correctArmenianSpelling(text) {
-  return text.replace(/(?<![\p{L}\p{M}\p{N}])շնորհաբոր(?:ում|ել|եմ|ես|ենք|եք|են)(?![\p{L}\p{M}\p{N}])/giu,
-    word => word.replace(/բ/iu, letter => letter === "Բ" ? "Վ" : "վ"));
+// Consider one uncertain letter per unknown word. Keep the acoustic reading
+// when two vocabulary candidates score similarly.
+function rescoreWords(text, alternatives, words) {
+  if (!alternatives) return text;
+  return text.replace(/[\p{L}\p{M}\p{N}]+/gu, (word, offset) => {
+    if (!/^[ա-ֆևԱ-Ֆ]{4,}$/u.test(word) || words.has(word.toLowerCase())) return word;
+    let best = word, bestScore = 0, runnerUp = 0;
+    for (let i = 0; i < word.length; i++) {
+      for (const { letter, cost } of alternatives.get(offset + i) || []) {
+        const candidate = word.slice(0, i) + letter + word.slice(i + 1);
+        const count = words.get(candidate.toLowerCase()) || 0;
+        if (count < 2) continue;
+        const score = Math.min(3, Math.log1p(count)) - cost;
+        if (score > bestScore) {
+          runnerUp = bestScore; bestScore = score; best = candidate;
+        } else runnerUp = Math.max(runnerUp, score);
+      }
+    }
+    return bestScore - runnerUp >= .5 ? best : word;
+  });
 }

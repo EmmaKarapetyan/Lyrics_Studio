@@ -29,6 +29,8 @@ It is free and needs no account. Your video or song never leaves your device: th
 
 For Armenian vocals, load your song or video, leave **Lyrics** empty and click **Time with AI**. The browser downloads the [Meta Omnilingual ASR CTC 300M v2 (INT8 ONNX, Apache 2.0)](https://huggingface.co/esigoing/orbit-align-v2/tree/e8e9c273ae261135d6a0fc81767acb6c91318eb7) on first use (about 366 MB). Audio stays on your device. Review the generated words and times in the editor. This speech model can mishear singing, especially over instruments. You can supply the optional isolated vocal track for a clearer signal. Undo restores the previous captions and lyrics.
 
+For automatically transcribed lyrics, the decoder checks uncertain Armenian letters against local word counts from [FrequencyWords](https://github.com/hermitdave/FrequencyWords/tree/master/content/2018/hy) and [UD Armenian-ArmTDP](https://github.com/UniversalDependencies/UD_Armenian-ArmTDP/tree/r2.16). It can repair a single letter when the audio supports a familiar spelling. Missed words and substitutions that produce another valid word still need review. The combined vocabulary is distributed under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
+
 For lyrics you already have:
 
 1. Click **Time with AI**.
