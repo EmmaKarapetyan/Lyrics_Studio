@@ -36,6 +36,7 @@ let timelineScale = 60; // pixels per second
 let mediaFile = null, mediaUrl = null;
 let inlineCaptionHeight = 0, fullscreenTransition = false, lastAudibleVolume = 1;
 let projectRevision = 0, aiBusy = false, exportController = null, linePlaybackEnd = null;
+let refreshSongMode = () => {};
 let savedMediaName = ""; // file name from a restored session or project, shown as a reminder
 let manualDraft = [], manualSelected = -1;
 const style = { x: 50, y: 86, font: "webstart", weight: 800, italic: false, size: 36, width: 80, color: "#ffffff", outline: "#000000", outlineWidth: 0, box: false, boxColor: "#000000", boxOpacity: 0.35 };
@@ -350,6 +351,7 @@ function revealPreview() {
 function setTimingButtonsDisabled(disabled) {
   $("generate").disabled = disabled;
   $("manualTiming").disabled = disabled;
+  refreshSongMode();
 }
 
 // ---------------------------------------------------------------------------
@@ -1615,7 +1617,7 @@ function clipKeydown(event, id) {
   }
 }
 
-function renderAll() { assignLanes(blocks); renderBlocks(); renderEditBlocks(); renderInspector(); renderTimeline(); renderPreview(); }
+function renderAll() { assignLanes(blocks); renderBlocks(); renderEditBlocks(); renderInspector(); renderTimeline(); renderPreview(); refreshSongMode(); }
 
 // Zoom. The time at anchorX (pixels from the left edge of the visible timeline) stays in the same
 // place on screen: by default the playhead if it is in view, otherwise the middle.
@@ -1915,7 +1917,7 @@ $("loadText").onclick = () => $("textFile").click();
 $("textFile").onchange = async e => {
   const f = e.target.files?.[0];
   e.target.value = ""; // lets the same file be chosen again later
-  if (f) lyrics.value = await f.text();
+  if (f) { lyrics.value = await f.text(); refreshSongMode(); }
 };
 
 let activeTab = "selected";
@@ -2828,6 +2830,18 @@ restoreSession();
 updateRecoveryControls();
 renderAll();
 updateUndoButtons();
+
+if (document.body.dataset.songCompanion === "local") {
+  import("./song-mode.js").then(({ installSongMode }) => {
+    refreshSongMode = installSongMode({
+      source: () => mediaFile, lyrics, revision: () => projectRevision,
+      busy: () => aiBusy || Boolean(tap || exportController) || $("generate").disabled,
+      apply: text => { pushUndo(); lyrics.value = text; renderAll(); lyrics.focus(); },
+      status
+    });
+    refreshSongMode();
+  });
+}
 
 const editorScroller = document.querySelector(".tab-panel-body");
 let scrollInsetPending = false;
