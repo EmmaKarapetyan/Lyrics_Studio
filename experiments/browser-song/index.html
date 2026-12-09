@@ -1,0 +1,11 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Armenian Song mode prototype</title>
+<main>
+  <h1>Armenian Song mode</h1>
+  <p>Choose an MP3 or video. The first draft downloads about 1.7 GB of models. Your recording stays in this browser.</p>
+  <input type="file" id="media" accept="audio/*,video/*">
+  <button id="create" disabled>Create draft</button> <button id="cancel" hidden>Cancel</button>
+  <p id="status" role="status"></p>
+  <label for="draft">Editable lyrics</label><br><textarea id="draft" rows="12" cols="60"></textarea>
+</main><script type="module" src="prototype.js"></script></html>
