@@ -1,11 +1,12 @@
 // Classic workers share this OPFS cache; terminating the worker cancels its network and compute.
-async function modelFile(name, fingerprint, size, label) {
+async function modelFile(name, fingerprint, size, label, url = "assets/" + name) {
   return navigator.locks.request(fingerprint, async () => {
     const dir = await navigator.storage.getDirectory();
     const handle = await dir.getFileHandle(fingerprint, {create:true});
     const cached = await handle.getFile();
     if (cached.size === size) return cached;
-    const response = await fetch("assets/" + name, {cache:"no-store"});
+    postMessage({status:"Starting " + label + " download (" + Math.round(size/1e6) + " MB)"});
+    const response = await fetch(url, {cache:"no-store"});
     if (!response.ok) throw Error(label + " download failed (HTTP " + response.status + ").");
     const output = await handle.createWritable();
     let count = 0, last = -1;

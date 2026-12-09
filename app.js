@@ -2831,17 +2831,15 @@ updateRecoveryControls();
 renderAll();
 updateUndoButtons();
 
-if (["local", "qa"].includes(document.body.dataset.songCompanion)) {
-  import("./song-mode.js").then(({ installSongMode }) => {
-    refreshSongMode = installSongMode({
-      source: () => mediaFile, lyrics, revision: () => projectRevision,
-      busy: () => aiBusy || Boolean(tap || exportController) || $("generate").disabled,
-      apply: text => { pushUndo(); lyrics.value = text; renderAll(); lyrics.focus(); },
-      status
-    });
-    refreshSongMode();
+import("./song-mode.js").then(({ installSongMode }) => {
+  refreshSongMode = installSongMode({
+    source: () => mediaFile, lyrics, revision: () => projectRevision,
+    busy: () => aiBusy || Boolean(tap || exportController) || $("generate").disabled,
+    apply: text => { pushUndo(); lyrics.value = text; renderAll(); lyrics.focus(); },
+    status
   });
-}
+  refreshSongMode();
+});
 
 const editorScroller = document.querySelector(".tab-panel-body");
 let scrollInsetPending = false;

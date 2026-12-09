@@ -11,13 +11,20 @@ def build(source, destination, revision, preview=False):
     for name in ['index.html', 'styles.css', 'app.js', 'align.js', 'transcribe.js', 'armenian-words.txt', 'aligner-worker.js', 'caption-layout.js', 'frame-encoder.js', 'session-store.js', '.nojekyll', 'screenshot.png', 'LUCIDE-LICENSE.txt']:
         if (source / name).is_file(): shutil.copy2(source / name, destination / name)
     if (source / 'fonts').is_dir(): shutil.copytree(source / 'fonts', destination / 'fonts')
+    if (source / 'song-mode.js').is_file():
+        shutil.copy2(source / 'song-mode.js', destination / 'song-mode.js')
+    if (source / 'song-browser').is_dir():
+        shutil.copytree(source / 'song-browser', destination / 'song-browser')
+        workers = Path('experiments/browser-song')
+        (destination / workers).mkdir(parents=True)
+        for name in ('assets.js', 'separator.js'):
+            shutil.copy2(source / workers / name, destination / workers / name)
     version = revision[:12]
     index = (destination / 'index.html').read_text(encoding='utf-8')
     index = index.replace('href="styles.css"', f'href="styles.css?v={version}"').replace('src="app.js"', f'src="app.js?v={version}"')
     if preview:
-        shutil.copy2(source / 'song-mode.js', destination / 'song-mode.js')
         index = index.replace('<title>Lyrics Studio</title>', '<title>Lyrics Studio — QA preview</title>')
-        index = index.replace('<body>', f'<body data-song-companion="qa"><div style="padding:10px 16px;background:#493b13;text-align:center">QA preview · {version} · Test changes here. <a style="color:white" href="../../">Open current public version</a></div>')
+        index = index.replace('<body>', f'<body><div style="padding:10px 16px;background:#493b13;text-align:center">QA preview · {version} · Test changes here. <a style="color:white" href="../../">Open current public version</a></div>')
     (destination / 'index.html').write_text(index, encoding='utf-8')
     for name in ['app.js', 'aligner-worker.js']:
         text = (destination / name).read_text(encoding='utf-8')

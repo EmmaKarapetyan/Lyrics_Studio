@@ -25,7 +25,10 @@ class PagesPackaging(unittest.TestCase):
                 self.assertEqual(re.sub(r'\?v=production12', '', actual), original, filename)
             preview = output / 'preview/qa-v2'
             self.assertIn('QA preview', (preview / 'index.html').read_text(encoding='utf-8'))
-            self.assertIn('data-song-companion="qa"', (preview / 'index.html').read_text(encoding='utf-8'))
+            for part in range(8):
+                for filename in ('parts.json', 'graph.bin'):
+                    self.assertTrue((preview / 'song-browser' / str(part) / filename).is_file())
+            self.assertTrue((preview / 'experiments/browser-song/separator.js').is_file())
             self.assertIn('song-mode.js?v=candidate123', (preview / 'app.js').read_text(encoding='utf-8'))
             self.assertTrue((preview / 'song-mode.js').is_file())
             self.assertIn('frame-encoder.js?v=candidate123', (preview / 'app.js').read_text(encoding='utf-8'))

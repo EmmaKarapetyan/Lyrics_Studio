@@ -1,10 +1,6 @@
-# Armenian Song mode (local prototype)
+# Archived native Whisper benchmark
 
-Use Song mode when you have a recording and need an editable first draft. Open the **local companion URL**, choose the original media, leave Lyrics empty and click **Armenian Song mode · Create draft**. Armenian is the editor's fixed recognition language. You can cancel during processing. The draft goes into **Lyrics** with Whisper's original spelling and line breaks. Review it, then click **Time with AI** yourself if you want timed captions.
-
-## Run on Windows
-
-The [hosted QA editor](https://emmakarapetyan.github.io/Lyrics_Studio/preview/qa-v2/) can use the worker on the same desktop. Add `--qa-preview` to the server command below. This enables requests from the project's GitHub Pages origin on loopback port 8766. Open the QA editor, choose a song, leave Lyrics empty and click **Armenian Song mode · Create draft**. Allow local network access if your browser asks. The song is processed on your desktop. Other testers need a running companion on their own computer.
+The feature-branch editor uses browser-based Meta MMS. The commands below reproduce the older native Whisper worker for comparisons. Its original editor integration is available at commit 8092574.
 
 From the repository root, with 64-bit Python 3.11 or later (3.11 tested):
 

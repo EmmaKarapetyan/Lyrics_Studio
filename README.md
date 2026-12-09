@@ -27,7 +27,7 @@ It is free and needs no account. Your video or song never leaves your device: th
 
 #### Time with AI
 
-An optional [local Armenian Song mode](companion/README.md) can isolate vocals and generate a raw, editable lyric draft with Armenian Whisper.
+With an MP3 or video loaded and Lyrics empty, click **Armenian Song mode · Create draft** to isolate the vocals and transcribe them in the browser with Meta MMS and its Eastern Armenian adapter. The first run downloads about 743 MB of model weights. The recording stays on the device. Review the editable draft before clicking **Time with AI**. [Model details and browser test](song-browser/README.md)
 
 For Armenian vocals, load your song or video, leave **Lyrics** empty and click **Time with AI**. The browser downloads the [Meta Omnilingual ASR CTC 300M v2 (INT8 ONNX, Apache 2.0)](https://huggingface.co/esigoing/orbit-align-v2/tree/e8e9c273ae261135d6a0fc81767acb6c91318eb7) on first use (about 366 MB). Audio stays on your device. Review the generated words and times in the editor. This speech model can mishear singing, especially over instruments. You can supply the optional isolated vocal track for a clearer signal. Undo restores the previous captions and lyrics.
 

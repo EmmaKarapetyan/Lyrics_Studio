@@ -1,13 +1,15 @@
 importScripts("assets.js");
 
-onmessage = async ({data:channels}) => {
+onmessage = async ({data}) => {
   try {
+    const channels = data.channels || data;
     const model = await modelFile("UVR-MDX-NET-Voc_FT.onnx",
-      "534b2070fcc7df514b13ef660dc8cbb328679c2374d04354a5c42bb14ecce111",66762490,"vocal separator");
+      "534b2070fcc7df514b13ef660dc8cbb328679c2374d04354a5c42bb14ecce111",66762490,"vocal separator",data.modelURL);
     postMessage({status:"Loading vocal separator…"});
-    importScripts("assets/KissFFT.js","assets/ort.wasm.min.js");
-    ort.env.wasm.wasmPaths = new URL("assets/",self.location.href).href;
-    ort.env.wasm.numThreads = Math.min(2, navigator.hardwareConcurrency || 1);
+    const runtime = data.runtime || new URL("assets/",self.location.href).href;
+    importScripts(data.fftURL || "assets/KissFFT.js",runtime+"ort.wasm.min.js");
+    ort.env.wasm.wasmPaths = runtime;
+    ort.env.wasm.numThreads = crossOriginIsolated ? Math.min(2, navigator.hardwareConcurrency || 1) : 1;
     const session = await ort.InferenceSession.create(await model.arrayBuffer(), {executionProviders:["wasm"]});
     const fft = KissFFTModule({});
     const size = 7680, hop = 1024, frames = 256, bins = 3072;

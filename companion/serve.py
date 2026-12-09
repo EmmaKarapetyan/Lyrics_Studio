@@ -15,7 +15,9 @@ from uuid import UUID
 
 ROOT = Path(__file__).resolve().parents[1]
 STATIC = {"index.html", "styles.css", "app.js", "align.js", "aligner-worker.js", "transcribe.js",
-          "frame-encoder.js", "session-store.js", "caption-layout.js", "armenian-words.txt", "song-mode.js"}
+          "frame-encoder.js", "session-store.js", "caption-layout.js", "armenian-words.txt", "song-mode.js", "song-browser/draft.js", "song-browser/mms.js",
+          "song-browser/last-use.json", "song-browser/tokens.json", "experiments/browser-song/assets.js", "experiments/browser-song/separator.js"}
+STATIC.update(f"song-browser/{part}/{name}" for part in range(8) for name in ("graph.bin", "parts.json"))
 
 
 def stop(process):
