@@ -4,6 +4,8 @@ Use Song mode when you have a recording and need an editable first draft. Open t
 
 ## Run on Windows
 
+The [hosted QA editor](https://emmakarapetyan.github.io/Lyrics_Studio/preview/qa-v2/) can use the worker on the same desktop. Add `--qa-preview` to the server command below. This enables requests from the project's GitHub Pages origin on loopback port 8766. Open the QA editor, choose a song, leave Lyrics empty and click **Armenian Song mode · Create draft**. Allow local network access if your browser asks. The song is processed on your desktop. Other testers need a running companion on their own computer.
+
 From the repository root, with 64-bit Python 3.11 or later (3.11 tested):
 
 ```powershell

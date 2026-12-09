@@ -29,11 +29,34 @@ def stop(process):
 
 
 class Handler(BaseHTTPRequestHandler):
+    def qa_origin(self):
+        return (self.same_host() and getattr(self.server.args, "qa_preview", False)
+                and self.headers.get("Origin") == "https://emmakarapetyan.github.io")
+
+    def end_headers(self):
+        if self.qa_origin() and self.path.startswith("/song-job/"):
+            self.send_header("Access-Control-Allow-Origin", "https://emmakarapetyan.github.io")
+            self.send_header("Vary", "Origin")
+        super().end_headers()
+
+    def do_OPTIONS(self):
+        if not self.qa_origin() or not self.job_id(preflight=True):
+            return self.send_error(403)
+        self.send_response(204)
+        self.send_header("Access-Control-Allow-Methods", "POST, DELETE")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Lyrics-Studio")
+        self.send_header("Access-Control-Allow-Private-Network", "true")
+        self.end_headers()
+
     def same_host(self):
         return self.headers.get("Host") == f"127.0.0.1:{self.server.server_port}"
 
-    def job_id(self):
-        if not self.same_host() or self.headers.get("Origin") != "http://" + self.headers["Host"]:
+    def job_id(self, preflight=False):
+        if not self.same_host():
+            return None
+        if self.headers.get("Origin") != "http://" + self.headers["Host"] and not (
+            self.qa_origin() and (preflight or self.headers.get("X-Lyrics-Studio") == "song")
+        ):
             return None
         try:
             prefix, value = self.path.rsplit("/", 1)
@@ -131,9 +154,11 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--models", type=Path, required=True)
     parser.add_argument("--cli", type=Path, required=True)
-    parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--qa-preview", action="store_true", help="Allow Song jobs from the GitHub Pages QA editor on port 8766.")
+    parser.add_argument("--port", type=int)
     args = parser.parse_args()
-    server = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
+    port = args.port if args.port is not None else (8766 if args.qa_preview else 8765)
+    server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
     server.args, server.jobs, server.lock = args, {}, threading.Lock()
     print(f"Open http://127.0.0.1:{server.server_port}/", flush=True)
     server.serve_forever()

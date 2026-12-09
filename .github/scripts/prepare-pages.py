@@ -15,12 +15,13 @@ def build(source, destination, revision, preview=False):
     index = (destination / 'index.html').read_text(encoding='utf-8')
     index = index.replace('href="styles.css"', f'href="styles.css?v={version}"').replace('src="app.js"', f'src="app.js?v={version}"')
     if preview:
+        shutil.copy2(source / 'song-mode.js', destination / 'song-mode.js')
         index = index.replace('<title>Lyrics Studio</title>', '<title>Lyrics Studio — QA preview</title>')
-        index = index.replace('<body>', f'<body><div style="padding:10px 16px;background:#493b13;text-align:center">QA preview · {version} · Test changes here. <a style="color:white" href="../../">Open current public version</a></div>')
+        index = index.replace('<body>', f'<body data-song-companion="qa"><div style="padding:10px 16px;background:#493b13;text-align:center">QA preview · {version} · Test changes here. <a style="color:white" href="../../">Open current public version</a></div>')
     (destination / 'index.html').write_text(index, encoding='utf-8')
     for name in ['app.js', 'aligner-worker.js']:
         text = (destination / name).read_text(encoding='utf-8')
-        for dependency in ['align.js', 'transcribe.js', 'aligner-worker.js', 'caption-layout.js', 'frame-encoder.js', 'session-store.js']:
+        for dependency in ['align.js', 'transcribe.js', 'aligner-worker.js', 'caption-layout.js', 'frame-encoder.js', 'session-store.js', 'song-mode.js']:
             text = text.replace(f'"./{dependency}"', f'"./{dependency}?v={version}"')
         (destination / name).write_text(text, encoding='utf-8')
     (destination / 'revision.txt').write_text(revision + '\n', encoding='utf-8')

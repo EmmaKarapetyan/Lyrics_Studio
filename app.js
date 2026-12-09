@@ -2831,7 +2831,7 @@ updateRecoveryControls();
 renderAll();
 updateUndoButtons();
 
-if (document.body.dataset.songCompanion === "local") {
+if (["local", "qa"].includes(document.body.dataset.songCompanion)) {
   import("./song-mode.js").then(({ installSongMode }) => {
     refreshSongMode = installSongMode({
       source: () => mediaFile, lyrics, revision: () => projectRevision,
