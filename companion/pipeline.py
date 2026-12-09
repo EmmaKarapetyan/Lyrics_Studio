@@ -6,7 +6,6 @@ import os
 from pathlib import Path
 import subprocess
 import time
-import wave
 
 WHISPER_SHA = "381e511b099560f3eeb0c988ad4658a7fe0d169fb78421ec381b2043fb01c793"
 WHISPER = "ggml-large-v3-turbo-hy.bin"
@@ -22,18 +21,19 @@ def isolate(session, stereo, output):
     fft, hop, frames = 7680, 1024, 256
     window = hann(fft, sym=False).astype("float32")
     length = (frames - 1) * hop
-    margin = 16 * hop
+    margin = fft // 2
     step = length - 2 * margin
     norm = np.zeros(length + fft, dtype="float32")
     for f in range(frames):
         norm[f * hop:f * hop + fft] += window ** 2
-    with wave.open(str(output), "wb") as wav:
-        wav.setparams((1, 2, 44100, 0, "NONE", ""))
+    with output.open("wb") as stem:
         for start in range(0, len(stereo), step):
-            left = start - margin - fft // 2
-            audio = np.zeros((2, length + fft), dtype="float32")
-            lo, hi = max(0, left), min(len(stereo), left + audio.shape[1])
-            audio[:, lo-left:hi-left] = stereo[lo:hi].T
+            left = start - margin
+            tile = np.zeros((2, length), dtype="float32")
+            lo, hi = max(0, left), min(len(stereo), left + length)
+            tile[:, lo-left:hi-left] = stereo[lo:hi].T
+            # Center the STFT on this tile with silence at each edge.
+            audio = np.pad(tile, ((0, 0), (margin, margin)))
             slices = np.lib.stride_tricks.sliding_window_view(audio, fft, axis=1)[:, ::hop]
             spec = rfft(slices * window).transpose(0, 2, 1)
             planes = np.stack([spec.real, spec.imag], axis=1).reshape(1, 4, fft//2+1, frames)
@@ -48,7 +48,12 @@ def isolate(session, stereo, output):
             begin = margin + fft//2
             end = begin + min(step, len(stereo)-start)
             vocals = summed[begin:end] / norm[begin:end] * 1.021
-            wav.writeframes((np.clip(vocals, -1, 1)*32767).astype("<i2").tobytes())
+            stem.write(vocals.astype("<f4").tobytes())
+
+
+def resample_vocals(ffmpeg, vocals, mono):
+    subprocess.run(ffmpeg + ["-f", "f32le", "-ar", "44100", "-ac", "1", "-i", str(vocals),
+                             "-ar", "16000", "-c:a", "pcm_s16le", str(mono)], check=True)
 
 
 def run(source, work, models, cli, emit):
@@ -77,11 +82,11 @@ def run(source, work, models, cli, emit):
     subprocess.run(ffmpeg + ["-protocol_whitelist", "file", "-format_whitelist",
                    "mov,mp3,wav,flac,ogg,matroska,webm,aac,aiff", "-i", str(source),
                    "-map", "0:a:0", "-ac", "2", "-ar", "44100", "-f", "f32le", str(stereo)], check=True)
-    isolate(session, np.memmap(stereo, dtype="<f4", mode="r").reshape(-1, 2), work / "vocals.wav")
+    vocals = work / "vocals44.f32"
+    isolate(session, np.memmap(stereo, dtype="<f4", mode="r").reshape(-1, 2), vocals)
     del session
     mono = work / "vocals16.wav"
-    subprocess.run(ffmpeg + ["-i", str(work / "vocals.wav"), "-ac", "1", "-ar", "16000",
-                             "-c:a", "pcm_s16le", str(mono)], check=True)
+    resample_vocals(ffmpeg, vocals, mono)
     separated = time.monotonic()
     emit("Transcribing Armenian")
     prefix = work / "draft"

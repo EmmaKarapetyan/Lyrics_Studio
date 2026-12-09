@@ -43,8 +43,8 @@ $env:OPENBLAS_NUM_THREADS = '2'
 ## Pipeline
 
 1. Decode the first audio stream to stereo 44.1 kHz with the FFmpeg binary included in imageio-ffmpeg.
-2. Run **UVR-MDX-NET-Voc_FT.onnx** on CPU with ONNX Runtime. For this model, the primary stem is Vocals, FFT size 7680, hop 1024, 3072 frequency bins, 256 frames and compensation 1.021. The worker processes overlapping windows and discards edge context. [UVR model metadata](https://github.com/Anjok07/ultimatevocalremovergui/blob/master/models/MDX_Net_Models/model_data/model_data.json)
-3. Resample the vocal stem to mono signed 16-bit PCM at 16 kHz. Run **whisper.cpp v1.8.2** with `-l hy -otxt` and up to four CPU threads and the exact **ggml-large-v3-turbo-hy.bin** (1,624,555,275 bytes). The worker verifies its SHA-256 before inference. [Vana-Labs checkpoint](https://huggingface.co/Vana-Labs/stt-whisper/tree/3f081b4446f20d1670d3e013bb7075c6ae1b69b8)
+2. Run **UVR-MDX-NET-Voc_FT.onnx** on CPU with ONNX Runtime. For this model, the primary stem is Vocals, FFT size 7680, hop 1024, 3072 frequency bins, 256 frames and compensation 1.021. Each 261,120-sample stereo tile is zero-padded by 3,840 samples on each side for the STFT. The worker trims 3,840 samples from each reconstructed tile edge and advances by 253,440 samples. [UVR model metadata](https://github.com/Anjok07/ultimatevocalremovergui/blob/master/models/MDX_Net_Models/model_data/model_data.json)
+3. Keep the mono 44.1 kHz vocal stem in Float32. FFmpeg resamples it to 16 kHz and converts it to signed 16-bit PCM once. Run **whisper.cpp v1.8.2** with `-l hy -otxt` and up to four CPU threads and the exact **ggml-large-v3-turbo-hy.bin** (1,624,555,275 bytes). The worker verifies its SHA-256 before inference. [Vana-Labs checkpoint](https://huggingface.co/Vana-Labs/stt-whisper/tree/3f081b4446f20d1670d3e013bb7075c6ae1b69b8)
 
 To run the same pipeline directly and retain the stem, raw draft and stage timings, give it a **new work directory**:
 
