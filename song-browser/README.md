@@ -33,3 +33,5 @@ The previous native Whisper run on those vocals recognized several complete phra
 > այն մեզ տվել է գնացքը ավտոմեքենան և շատ այլ փոխադրման սարքեր
 
 These examples have no independently verified lyric reference. Full-song accuracy and mobile performance remain unmeasured.
+
+A fresh Chrome profile processed a 12-second MP3 in 20 min 53 s, including downloads. Vocal separation took about 12 min and MMS initialization/inference after download took 6 min 27 s, under concurrent CPU load. The editor received an editable but inaccurate draft, preserved the original playback source and enabled manual timing. Cancellation, pasted-lyrics visibility, and a simulated worker load failure with an MP4 were checked. The initial smoke script had a misencoded Armenian assertion; a separate live editor check verified the result. The committed assertion uses Unicode code points.
