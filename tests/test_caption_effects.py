@@ -93,6 +93,20 @@ def main():
 
         seek(2.15)
         page.click("#tab-selected")
+        start = page.locator("#cueStartDuration")
+        end = page.locator("#cueEndDuration")
+        page.select_option("#cueEndEffect", "none")
+        assert end.is_disabled()
+        page.select_option("#cueEndEffect", "")
+        start.fill("0.6")
+        end.fill("0.3")
+        changed = save()["blocks"][1]
+        assert (changed["startDuration"], changed["endDuration"]) == (.6, .3)
+        assert (changed["start"], changed["end"]) == (2.1, 3.8)
+        page.click("#undo")
+        assert end.input_value() == "0"
+        page.click("#redo")
+        assert end.input_value() == "0.3"
         page.select_option("#cueStartEffect", "rise")
         assert caption().evaluate("node => node.style.transform").startswith("translate")
         assert opacity() > .65
@@ -112,6 +126,7 @@ def main():
         page.click("#tab-selected")
         seek(2.16)
         assert page.input_value("#cueStartEffect") == "rise"
+        assert (start.input_value(), end.input_value()) == ("0.6", "0.3")
 
         bad = dict(saved, style=dict(saved["style"], startEffect="#ffffff"),
                    blocks=[dict(cue, startEffect="constructor") for cue in saved["blocks"]])

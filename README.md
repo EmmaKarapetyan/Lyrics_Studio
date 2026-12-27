@@ -106,7 +106,7 @@ When paused in a gap, **No active caption at this time** explains the empty pict
 
 End-of-media insertion offers and their status guidance close together when you seek, start playback or change the source. Their Add action shows the exact insertion range; an old action cannot insert at the previous playhead position.
 
-**Text animation.** In Global style, choose independent Start and End effects below Background and above More typography. Each can fade, slide up or down, bounce, zoom, soft pop, or use no animation. In Selected line, override either end or choose Use global. Preview and MP4 export use the same effects and cue times.
+**Text animation.** In Global style, choose independent Start and End effects below Background and above More typography. Each can fade, slide up or down, bounce, zoom, soft pop, or use no animation. In Selected line, override either end or choose Use global. Each per-line duration slider shows seconds. Slide fully left for automatic timing (up to 0.28 s or 22% of the line). If both transitions together exceed the line length, Preview and MP4 export shorten them proportionally without changing the cue times.
 
 ### 4. Export the video
 

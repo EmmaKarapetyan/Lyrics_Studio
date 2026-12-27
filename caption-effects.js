@@ -13,12 +13,24 @@ export function isCaptionEffect(value) {
   return typeof value === "string" && Object.hasOwn(CAPTION_EFFECTS, value);
 }
 
+export function effectDurations(cue, inherited) {
+  const length = Math.max(0, cue.end - cue.start);
+  const automatic = Math.min(0.28, length * 0.22);
+  const start = (cue.startEffect ?? inherited.startEffect) === "none" ? 0 : cue.startDuration ?? automatic;
+  const end = (cue.endEffect ?? inherited.endEffect) === "none" ? 0 : cue.endDuration ?? automatic;
+  // Retain the requested durations if the line is later extended.
+  const factor = start + end > length ? length / (start + end) : 1;
+  return { start: start * factor, end: end * factor, limited: factor < 1 };
+}
+
 export function captionEffectFrame(cue, inherited, time, height) {
   const duration = cue.end - cue.start;
   const idle = { opacity: 1, offsetY: 0, scale: 1 };
   if (!(duration > 0) || !Number.isFinite(time)) return idle;
-  const edge = Math.min(0.28, duration * 0.22);
-  const entering = time < cue.start + edge;
+  const timing = effectDurations(cue, inherited);
+  const entering = time < cue.start + timing.start;
+  const edge = entering ? timing.start : timing.end;
+  if (!edge) return idle;
   const distance = entering ? time - cue.start : cue.end - time;
   if (distance >= edge) return idle;
   const key = entering ? "startEffect" : "endEffect";

@@ -10,7 +10,7 @@ import { encodeFrames } from "./frame-encoder.js";
 //   FFmpeg compiled to WebAssembly adds the original audio and writes the MP4
 
 import { captionLayouts, assignLanes, overlaps, laneConflicts, resolveLanes, positionOf, fontOf, fontSpec, FONT_FAMILIES, FONT_NAMES, ARMENIAN_FONT_IDS, LATIN_FONT_IDS, FONT_SAMPLE, FONT_NOTES } from "./caption-layout.js";
-import { CAPTION_EFFECTS, isCaptionEffect, readCaptionEffects, captionEffectFrame } from "./caption-effects.js";
+import { CAPTION_EFFECTS, isCaptionEffect, readCaptionEffects, effectDurations, captionEffectFrame } from "./caption-effects.js";
 import { tokenizeLines, ctcAlign, lineConfidence } from "./align.js";
 
 const STORAGE_KEY = sessionKey(location.pathname);
@@ -109,6 +109,9 @@ function sanitizeBlocks(list) {
     if (typeof source.id === "string") b.id = source.id;
     if (Number.isInteger(source.lane) && source.lane >= 0) b.lane = Math.min(source.lane, 1000);
     Object.assign(b, readCaptionEffects(source));
+    for (const key of ["startDuration", "endDuration"]) {
+      if (Number.isFinite(source[key]) && source[key] > 0) b[key] = source[key];
+    }
     if (source.unsure === true) b.unsure = true;
     return b;
   })));
@@ -619,6 +622,7 @@ function activeBlock() {
   return blocks.findIndex((b, index) => isShown(index) && video.currentTime >= b.start && video.currentTime < b.end);
 }
 
+const cueStyleKeys = [...Object.keys(style), "startDuration", "endDuration"];
 function resetCueStyle(cue, keys) {
   pushUndo(); for (const key of keys) delete cue[key];
   renderAll(); if (keys.some(key => ["font", "weight", "italic"].includes(key))) refreshFonts();
@@ -626,7 +630,7 @@ function resetCueStyle(cue, keys) {
 
 function updateStyleFeedback() {
   const b = blocks[selected];
-  $("applyAllStyle").disabled = Boolean(exportController) || ![...blocks,...manualDraft].some(cue => Object.keys(style).some(key => Object.hasOwn(cue,key)));
+  $("applyAllStyle").disabled = Boolean(exportController) || ![...blocks,...manualDraft].some(cue => cueStyleKeys.some(key => Object.hasOwn(cue,key)));
   const customPosition = b && (b.x !== undefined || b.y !== undefined);
   $("positionScopeNotice").classList.toggle("hidden", !customPosition);
   if ($("positionScope")) $("positionScope").textContent = customPosition ? "Custom" : "Inherited";
@@ -1153,6 +1157,7 @@ function editCueTiming(cue, changes, input = null, refreshInspector = false) {
     clearTimingNotice();
     renderTimeline(); renderBlocks(); renderPreview();
     if (withUndo || refreshInspector) { renderInspector(); renderEditBlocks(); }
+    else if (cue === blocks[selected] && $("cueStartDuration")) updateCueDurations(cue);
   };
   if (laneConflicts(proposed)) {
     if (input) input.dataset.pendingTiming = "true";
@@ -1166,6 +1171,25 @@ function editCueTiming(cue, changes, input = null, refreshInspector = false) {
     return;
   }
   apply(candidate);
+}
+
+function updateCueDurations(cue) {
+  const timing = effectDurations(cue, style);
+  const length = cue.end - cue.start;
+  for (const side of ["Start", "End"]) {
+    const key = side.toLowerCase();
+    const slider = $("cue" + side + "Duration");
+    const requested = cue[key + "Duration"];
+    const seconds = timing[key];
+    slider.max = Math.max(0.01, Math.ceil(length * 100) / 100);
+    slider.disabled = !seconds || Boolean(exportController);
+    slider.value = seconds ? requested ?? 0 : 0;
+    const value = seconds ? (requested ? "" : "Auto ") + seconds.toFixed(2) + " s" : "Off";
+    slider.setAttribute("aria-valuetext", value);
+    slider.title = "Slide fully left for automatic timing";
+    $("cue" + side + "Seconds").textContent = value;
+  }
+  $("durationLimit").textContent = timing.limited ? `Effects shortened to fit ${length.toFixed(2)} s. Shown times are effective.` : "";
 }
 
 function renderInspector() {
@@ -1190,13 +1214,21 @@ function renderInspector() {
     <section class="editor-section" aria-labelledby="cueStyleHeading">
       <h3 id="cueStyleHeading">Position &amp; style</h3>
       <div class="section-heading"><span>Position <span id="positionScope" class="scope-badge"></span></span><button type="button" class="ghost compact" id="resetCuePosition">Use global position</button></div>
-      <div class="editor-row"><label>X (%)<input id="posX" class="range" type="range" min="5" max="95" value="${positionOf(b, style).x}" aria-label="Horizontal position"></label><label>Y (%)<input id="posY" class="range" type="range" min="5" max="95" value="${positionOf(b, style).y}" aria-label="Vertical position"></label></div>
       <div id="cuePositionReadout" class="hint">X ${Math.round(positionOf(b, style).x)}% · Y ${Math.round(positionOf(b, style).y)}%</div>
+      <div class="editor-row"><label>X (%)<input id="posX" class="range" type="range" min="5" max="95" value="${positionOf(b, style).x}" aria-label="Horizontal position"></label><label>Y (%)<input id="posY" class="range" type="range" min="5" max="95" value="${positionOf(b, style).y}" aria-label="Vertical position"></label></div>
       <label style="margin-top:12px"><span>Font <span id="fontScope" class="scope-badge"></span></span><select id="cueFont"><option value="">Use global</option>${fontOptions()}</select></label>
       <div class="editor-row"><label>Weight<select id="cueWeight"><option value="">Use global</option><option value="400">Regular</option><option value="600">Semibold</option><option value="800">Extra bold</option></select></label><label>Slant<select id="cueItalic"><option value="">Use global</option><option value="false">Upright</option><option value="true">Italic</option></select></label></div>
       <div class="section-actions"><button type="button" class="ghost compact" id="resetCueFont">Use global font style</button></div>
       <div class="editor-row"><label><span>Size (12–160 px) <span id="sizeScope" class="scope-badge"></span></span><input id="editSize" type="number" min="12" max="160" value="${b.size ?? style.size}"></label><label><span>Box width (%) <span id="widthScope" class="scope-badge"></span></span><input id="editWidth" type="number" min="1" max="100" value="${b.width ?? style.width}"></label></div>
-      <div class="editor-row"><label>Start effect<select id="cueStartEffect"><option value="">Use global</option>${effectOptions()}</select></label><label>End effect<select id="cueEndEffect"><option value="">Use global</option>${effectOptions()}</select></label></div>
+      <div class="cue-effects">
+        ${["Start", "End"].map(side => `<div class="editor-row">
+          <label>${side} effect<select id="cue${side}Effect"><option value="">Use global</option>${effectOptions()}</select></label>
+          <label><span>Duration <output id="cue${side}Seconds" for="cue${side}Duration"></output></span>
+            <input type="range" class="range" id="cue${side}Duration" aria-label="${side} effect duration" min="0" step="0.01">
+          </label>
+        </div>`).join("")}
+        <div class="hint" id="durationLimit"></div>
+      </div>
       <div id="selectedFitInfo" class="hint"></div>
       <div id="captionOverflowInfo" class="hint" role="status"></div>
       <div id="selectedOverflowActions" class="section-actions hidden"><button type="button" class="ghost compact" id="fitCaption">Fit inside frame</button><button type="button" class="ghost compact" id="widenCaption">Widen box</button><span class="hint">Or keep this placement and choose Export as-is in the clipping review.</span></div>
@@ -1229,11 +1261,28 @@ function renderInspector() {
       pushUndo();
       if (isCaptionEffect(input.value)) b[key] = input.value;
       else delete b[key];
+      updateCueDurations(b);
       updateStyleFeedback();
       renderPreview();
     };
   }
-  $("useGlobal").onclick = () => resetCueStyle(b,["x","y","font","weight","italic","size","width","startEffect","endEffect"]);
+  for (const side of ["Start", "End"]) {
+    const slider = $("cue" + side + "Duration");
+    const key = side.toLowerCase() + "Duration";
+    let editing = false;
+    slider.oninput = () => {
+      if (!editing) pushUndo();
+      editing = true;
+      if (slider.valueAsNumber > 0) b[key] = slider.valueAsNumber;
+      else delete b[key];
+      updateCueDurations(b);
+      updateStyleFeedback();
+      renderPreview();
+    };
+    slider.onchange = slider.onblur = () => { editing = false; };
+  }
+  updateCueDurations(b);
+  $("useGlobal").onclick = () => resetCueStyle(b, cueStyleKeys);
   $("resetCuePosition").onclick = () => resetCueStyle(b, ["x", "y"]);
   $("resetCueFont").onclick = () => resetCueStyle(b, ["font", "weight", "italic"]);
   $("resetCueSize").onclick = () => resetCueStyle(b, ["size"]);
@@ -2124,7 +2173,7 @@ $("resetStyle").onclick = e => {
   status("The style is back to the default: white text, size 36, no outline and no box.");
 };
 $("applyAllStyle").onclick = () => {
-  const keys = Object.keys(style);
+  const keys = cueStyleKeys;
   if (![...blocks,...manualDraft].some(cue => keys.some(key => Object.hasOwn(cue,key)))) return;
   styleEditTarget = null;
   pushUndo();
