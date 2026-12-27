@@ -8,7 +8,7 @@ production_sha, candidate_sha = sys.argv[4:6]
 
 def build(source, destination, revision, preview=False):
     destination.mkdir(parents=True, exist_ok=True)
-    for name in ['index.html', 'styles.css', 'app.js', 'align.js', 'transcribe.js', 'armenian-words.txt', 'aligner-worker.js', 'caption-layout.js', 'frame-encoder.js', 'session-store.js', '.nojekyll', 'screenshot.png', 'LUCIDE-LICENSE.txt']:
+    for name in ['index.html', 'styles.css', 'app.js', 'align.js', 'transcribe.js', 'armenian-words.txt', 'aligner-worker.js', 'caption-layout.js', 'caption-effects.js', 'frame-encoder.js', 'session-store.js', '.nojekyll', 'screenshot.png', 'LUCIDE-LICENSE.txt']:
         if (source / name).is_file(): shutil.copy2(source / name, destination / name)
     if (source / 'fonts').is_dir(): shutil.copytree(source / 'fonts', destination / 'fonts')
     if (source / 'song-mode.js').is_file():
@@ -28,7 +28,7 @@ def build(source, destination, revision, preview=False):
     (destination / 'index.html').write_text(index, encoding='utf-8')
     for name in ['app.js', 'aligner-worker.js']:
         text = (destination / name).read_text(encoding='utf-8')
-        for dependency in ['align.js', 'transcribe.js', 'aligner-worker.js', 'caption-layout.js', 'frame-encoder.js', 'session-store.js', 'song-mode.js']:
+        for dependency in ['align.js', 'transcribe.js', 'aligner-worker.js', 'caption-layout.js', 'caption-effects.js', 'frame-encoder.js', 'session-store.js', 'song-mode.js']:
             text = text.replace(f'"./{dependency}"', f'"./{dependency}?v={version}"')
         (destination / name).write_text(text, encoding='utf-8')
     (destination / 'revision.txt').write_text(revision + '\n', encoding='utf-8')

@@ -10,6 +10,7 @@ import { encodeFrames } from "./frame-encoder.js";
 //   FFmpeg compiled to WebAssembly adds the original audio and writes the MP4
 
 import { captionLayouts, assignLanes, overlaps, laneConflicts, resolveLanes, positionOf, fontOf, fontSpec, FONT_FAMILIES, FONT_NAMES, ARMENIAN_FONT_IDS, LATIN_FONT_IDS, FONT_SAMPLE, FONT_NOTES } from "./caption-layout.js";
+import { CAPTION_EFFECTS, isCaptionEffect, captionEffectFrame } from "./caption-effects.js";
 import { tokenizeLines, ctcAlign, lineConfidence } from "./align.js";
 
 const STORAGE_KEY = sessionKey(location.pathname);
@@ -39,7 +40,7 @@ let projectRevision = 0, aiBusy = false, exportController = null, linePlaybackEn
 let refreshSongMode = () => {};
 let savedMediaName = ""; // file name from a restored session or project, shown as a reminder
 let manualDraft = [], manualSelected = -1;
-const style = { x: 50, y: 86, font: "webstart", weight: 800, italic: false, size: 36, width: 80, color: "#ffffff", outline: "#000000", outlineWidth: 0, box: false, boxColor: "#000000", boxOpacity: 0.35 };
+const style = { x: 50, y: 86, font: "webstart", weight: 800, italic: false, size: 36, width: 80, color: "#ffffff", outline: "#000000", outlineWidth: 0, box: false, boxColor: "#000000", boxOpacity: 0.35, effect: "none" };
 const DEFAULT_STYLE = Object.freeze({ ...style });
 
 const $ = id => document.getElementById(id);
@@ -107,6 +108,7 @@ function sanitizeBlocks(list) {
     if (typeof source.italic === "boolean") b.italic = source.italic;
     if (typeof source.id === "string") b.id = source.id;
     if (Number.isInteger(source.lane) && source.lane >= 0) b.lane = Math.min(source.lane, 1000);
+    if (isCaptionEffect(source.effect)) b.effect = source.effect;
     if (source.unsure === true) b.unsure = true;
     return b;
   })));
@@ -727,6 +729,19 @@ function captionReferenceHeight(bounds = getMediaBounds()) {
 }
 
 const measureContext = document.createElement("canvas").getContext("2d");
+const previewEffectCues = new WeakMap();
+function updatePreviewMotion(time, height) {
+  for (const node of overlay.children) {
+    const layout = previewEffectCues.get(node);
+    if (!layout) continue;
+    const frame = captionEffectFrame(layout.cue, style.effect, time, height);
+    const offsetY = Math.min(frame.offsetY, Math.max(0, height - layout.y - layout.boxHeight / 2));
+    node.style.opacity = frame.opacity === 1 ? "" : String(frame.opacity);
+    node.style.transform = offsetY || frame.scale !== 1
+      ? `translate(-50%, calc(-50% + ${offsetY}px)) scale(${frame.scale})` : "";
+  }
+}
+
 function renderPreview() {
   const i = activeBlock();
   if (!exportController && selectionOverride >= 0 && blocks[selectionOverride]) selected = selectionOverride;
@@ -740,7 +755,7 @@ function renderPreview() {
   $("previewSelected").disabled = !blocks[selected] || !mediaFile || Boolean(exportController);
   updateGlobalHandle();
   const key = JSON.stringify([active, style, bounds.width, bounds.height, bounds.left - wrap.left, bounds.top - wrap.top, selected, activeTab, Boolean(exportController), captionScale]);
-  if (key === shownKey) return;
+  if (key === shownKey) { updatePreviewMotion(video.currentTime, bounds.height); return; }
   shownKey = key;
   overlay.replaceChildren();
   overlay.style.clipPath = `inset(${bounds.top - wrap.top}px ${Math.max(0, wrap.right - bounds.left - bounds.width)}px ${Math.max(0, wrap.bottom - bounds.top - bounds.height)}px ${bounds.left - wrap.left}px)`;
@@ -768,8 +783,10 @@ function renderPreview() {
     });
     node.dataset.x = layout.x / bounds.width * 100;
     node.dataset.y = layout.y / bounds.height * 100;
+    previewEffectCues.set(node, layout);
     overlay.appendChild(node);
   }
+  updatePreviewMotion(video.currentTime, bounds.height);
 }
 
 // The area inside the preview that the video picture really covers (without black bars).
@@ -1179,6 +1196,7 @@ function renderInspector() {
       <div class="editor-row"><label>Weight<select id="cueWeight"><option value="">Use global</option><option value="400">Regular</option><option value="600">Semibold</option><option value="800">Extra bold</option></select></label><label>Slant<select id="cueItalic"><option value="">Use global</option><option value="false">Upright</option><option value="true">Italic</option></select></label></div>
       <div class="section-actions"><button type="button" class="ghost compact" id="resetCueFont">Use global font style</button></div>
       <div class="editor-row"><label><span>Size (12–160 px) <span id="sizeScope" class="scope-badge"></span></span><input id="editSize" type="number" min="12" max="160" value="${b.size ?? style.size}"></label><label><span>Box width (%) <span id="widthScope" class="scope-badge"></span></span><input id="editWidth" type="number" min="1" max="100" value="${b.width ?? style.width}"></label></div>
+      <label>Text animation<select id="cueEffect"><option value="">Use global</option>${effectOptions()}</select></label>
       <div id="selectedFitInfo" class="hint"></div>
       <div id="captionOverflowInfo" class="hint" role="status"></div>
       <div id="selectedOverflowActions" class="section-actions hidden"><button type="button" class="ghost compact" id="fitCaption">Fit inside frame</button><button type="button" class="ghost compact" id="widenCaption">Widen box</button><span class="hint">Or keep this placement and choose Export as-is in the clipping review.</span></div>
@@ -1204,7 +1222,15 @@ function renderInspector() {
   $("cueItalic").onchange = e => { pushUndo(); if (e.target.value) b.italic = e.target.value === "true"; else delete b.italic; updateStyleFeedback(); refreshFonts(); };
   $("cueFont").value = b.font ?? style.font;
   $("cueFont").onchange = e => { pushUndo(); if (e.target.value) b.font = e.target.value; else delete b.font; updateStyleFeedback(); refreshFonts(); };
-  $("useGlobal").onclick = () => resetCueStyle(b,["x","y","font","weight","italic","size","width"]);
+  $("cueEffect").value = b.effect ?? "";
+  $("cueEffect").onchange = e => {
+    pushUndo();
+    if (isCaptionEffect(e.target.value)) b.effect = e.target.value;
+    else delete b.effect;
+    updateStyleFeedback();
+    renderPreview();
+  };
+  $("useGlobal").onclick = () => resetCueStyle(b,["x","y","font","weight","italic","size","width","effect"]);
   $("resetCuePosition").onclick = () => resetCueStyle(b, ["x", "y"]);
   $("resetCueFont").onclick = () => resetCueStyle(b, ["font", "weight", "italic"]);
   $("resetCueSize").onclick = () => resetCueStyle(b, ["size"]);
@@ -2021,6 +2047,13 @@ $("armenianFontSamples").addEventListener("toggle", () => {
     button.onclick = () => { $("styleFont").value = id; setStyle({ font: id }, button); styleEditTarget = null; };
   }
 });
+function effectOptions() {
+  return Object.entries(CAPTION_EFFECTS).map(([value, label]) => `<option value="${value}">${label}</option>`).join("");
+}
+$("styleEffect").innerHTML = effectOptions();
+$("styleEffect").onchange = e => {
+  if (isCaptionEffect(e.target.value)) setStyle({effect: e.target.value}, e.target);
+};
 $("styleFont").innerHTML = fontOptions();
 const STYLE_LIMITS = { width: [1, 100], weight: [400, 800], x: [5, 95], y: [5, 95], size: [12, 120], outlineWidth: [0, 12], boxOpacity: [0, 1] };
 
@@ -2131,6 +2164,7 @@ function syncStyleInputs() {
   $("styleBox").checked = style.box;
   $("styleBoxColor").value = style.boxColor;
   $("styleBoxOpacity").value = style.boxOpacity;
+  $("styleEffect").value = style.effect;
   updateStyleControls();
 }
 
@@ -2150,6 +2184,7 @@ function applyStyle(source) {
       style[key] = Math.min(max, Math.max(min, value));
     } else if (typeof value === "string") {
       if (key === "font" && value in FONT_FAMILIES) style.font = value;
+      else if (key === "effect") { if (isCaptionEffect(value)) style.effect = value; }
       else if (/^#[0-9a-f]{6}$/i.test(value)) style[key] = value.toLowerCase();
     } else {
       style[key] = value;
@@ -2289,11 +2324,19 @@ async function loadFFmpeg() {
 
 // Draws all active subtitles onto the export canvas. Sizes are scaled from the preview to the full
 // video resolution, so the export looks like the preview.
-function drawCaptions(ctx, cues, vw, vh, previewHeight) {
+function drawCaptions(ctx, cues, vw, vh, previewHeight, time = video.currentTime) {
   const scale = vh / previewHeight;
   for (const l of captionLayouts(ctx, cues, style, vw, vh, scale)) {
     ctx.save();
     ctx.beginPath(); ctx.rect(0, 0, vw, vh); ctx.clip();
+    const frame = captionEffectFrame(l.cue, style.effect, time, vh);
+    ctx.globalAlpha *= frame.opacity;
+    const offsetY = Math.min(frame.offsetY, Math.max(0, vh - l.y - l.boxHeight / 2));
+    if (offsetY || frame.scale !== 1) {
+      ctx.translate(l.x, l.y + offsetY);
+      ctx.scale(frame.scale, frame.scale);
+      ctx.translate(-l.x, -l.y);
+    }
     ctx.beginPath(); ctx.rect(l.x - l.boxWidth / 2, l.y - l.boxHeight / 2, l.boxWidth, l.boxHeight); ctx.clip();
     ctx.font = fontSpec(l.cue, style, l.size);
     ctx.textAlign = "center"; ctx.textBaseline = "middle";
@@ -2371,11 +2414,11 @@ async function recordCanvasVideo(canvas, ctx, vw, vh, signal, frameRate = { num:
           const x = (vw - w) / 2, y = (vh - h) / 2;
           ctx.drawImage(video, x, y, w, h);
           ctx.save(); ctx.translate(x, y);
-          drawCaptions(ctx, blocks.filter(b => time >= b.start && time < b.end), w, h, previewHeight);
+          drawCaptions(ctx, blocks.filter(b => time >= b.start && time < b.end), w, h, previewHeight, time);
           ctx.restore();
         } else {
           ctx.fillStyle = "#000"; ctx.fillRect(0, 0, vw, vh);
-          drawCaptions(ctx, blocks.filter(b => time >= b.start && time < b.end), vw, vh, previewHeight);
+          drawCaptions(ctx, blocks.filter(b => time >= b.start && time < b.end), vw, vh, previewHeight, time);
         }
         return canvas;
       },

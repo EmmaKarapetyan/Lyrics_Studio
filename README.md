@@ -106,6 +106,8 @@ When paused in a gap, **No active caption at this time** explains the empty pict
 
 End-of-media insertion offers and their status guidance close together when you seek, start playback or change the source. Their Add action shows the exact insertion range; an old action cannot insert at the previous playhead position.
 
+**Text animation.** Under Global style → Effects, choose None, Fade in & out, Slide up, or Soft pop for all lines. Use Text animation in Selected line to override one line or restore its global setting. The same effects appear in Preview and MP4 export. They are saved with the project and never change cue times.
+
 ### 4. Export the video
 
 Click **Export High Quality Video**. The browser renders frames at exact source timestamps, then adds the original audio and downloads the MP4. Keep the tab open until the download starts. Export currently requires Chrome or Edge with WebCodecs; rendering and conversion speed depend on video size and your computer. The output keeps the picture aspect ratio and rounds odd display dimensions up to even H.264 dimensions, adding a minimal letterbox when needed. An audio-only source becomes 1920×1080. Short or missing audio never cuts off the picture or its tail captions; longer audio is trimmed to the source timeline. Source and editing controls are locked for the job; **Cancel export** releases them. Rendering begins at source time zero, including captions shorter than 250 ms. Fonts finish loading before rendering.
