@@ -72,8 +72,11 @@ def main():
         seek(.25)
         assert opacity() == 1
         page.click("#tab-style")
-        assert page.input_value("#styleEffect") == "none"
-        page.select_option("#styleEffect", "fade")
+        page.locator("#stylePanel .more-style > summary").click()
+        assert page.input_value("#styleStartEffect") == "none"
+        assert page.input_value("#styleEndEffect") == "none"
+        page.select_option("#styleEndEffect", "fade")
+        page.select_option("#styleStartEffect", "fade")
         assert 0 < opacity() < .5
         seek(.8)
         assert opacity() == 1
@@ -82,38 +85,39 @@ def main():
 
         seek(2.15)
         page.click("#tab-selected")
-        page.select_option("#cueEffect", "rise")
+        page.select_option("#cueStartEffect", "rise")
         assert caption().evaluate("node => node.style.transform").startswith("translate")
         assert opacity() > .65
         saved = save()
-        assert saved["style"]["effect"] == "fade"
-        assert [cue.get("effect") for cue in saved["blocks"]] == [None, "rise"]
+        assert saved["style"]["startEffect"] == "fade"
+        assert saved["style"]["endEffect"] == "fade"
+        assert [cue.get("startEffect") for cue in saved["blocks"]] == [None, "rise"]
         assert [(c["start"], c["end"]) for c in saved["blocks"]] == [(0.2, 1.8), (2.1, 3.8)]
         page.click("#tab-style")
-        page.select_option("#styleEffect", "pop")
+        page.select_option("#styleStartEffect", "pop")
         assert "scale(" in caption().evaluate("node => node.style.transform")
-        assert [cue.get("effect") for cue in save()["blocks"]] == [None, None]
+        assert [cue.get("startEffect") for cue in save()["blocks"]] == [None, None]
         page.click("#undo")
-        assert page.input_value("#styleEffect") == "fade"
-        assert [cue.get("effect") for cue in save()["blocks"]] == [None, "rise"]
+        assert page.input_value("#styleStartEffect") == "fade"
+        assert [cue.get("startEffect") for cue in save()["blocks"]] == [None, "rise"]
         open_project(saved)
         page.click("#tab-selected")
         seek(2.16)
-        assert page.input_value("#cueEffect") == "rise"
+        assert page.input_value("#cueStartEffect") == "rise"
 
-        bad = dict(saved, style=dict(saved["style"], effect="#ffffff"),
-                   blocks=[dict(cue, effect="constructor") for cue in saved["blocks"]])
+        bad = dict(saved, style=dict(saved["style"], startEffect="#ffffff"),
+                   blocks=[dict(cue, startEffect="constructor") for cue in saved["blocks"]])
         open_project(bad)
-        assert save()["style"]["effect"] == "none"
-        assert all("effect" not in cue for cue in save()["blocks"])
+        assert save()["style"]["startEffect"] == "none"
+        assert all("startEffect" not in cue for cue in save()["blocks"])
         open_project(saved)
 
         # Recheck the controls at mobile width.
         page.set_viewport_size({"width": 390, "height": 844})
         page.click("#tab-style")
-        assert page.locator("#styleEffect").is_visible()
-        page.select_option("#styleEffect", "pop")
-        assert save()["style"]["effect"] == "pop"
+        assert page.locator("#styleStartEffect").is_visible()
+        page.select_option("#styleStartEffect", "pop")
+        assert save()["style"]["startEffect"] == "pop"
         open_project(saved)
         page.set_viewport_size({"width": 1440, "height": 950})
         if args.mp4:

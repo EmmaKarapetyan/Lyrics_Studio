@@ -1,8 +1,11 @@
 // Shared, deterministic transforms for the editor and the export renderer.
 export const CAPTION_EFFECTS = Object.freeze({
   none: "None",
-  fade: "Fade in & out",
+  fade: "Fade",
   rise: "Slide up",
+  fall: "Slide down",
+  bounce: "Bounce",
+  zoom: "Zoom",
   pop: "Soft pop",
 });
 
@@ -11,22 +14,40 @@ export function isCaptionEffect(value) {
 }
 
 export function captionEffectFrame(cue, inherited, time, height) {
-  const mode = isCaptionEffect(cue.effect) ? cue.effect : inherited;
   const duration = cue.end - cue.start;
-  if (!isCaptionEffect(mode) || mode === "none" || !Number.isFinite(time) || !(duration > 0)) {
-    return { opacity: 1, offsetY: 0, scale: 1 };
-  }
-  const clamp = x => Math.max(0, Math.min(1, x));
-  // Keep a fully readable hold, even for short cues.
+  const idle = { opacity: 1, offsetY: 0, scale: 1 };
+  if (!(duration > 0) || !Number.isFinite(time)) return idle;
   const edge = Math.min(0.28, duration * 0.22);
-  const incoming = clamp((time - cue.start) / edge);
-  if (mode === "fade") {
-    return { opacity: Math.min(incoming, clamp((cue.end - time) / edge)), offsetY: 0, scale: 1 };
+  const entering = time < cue.start + edge;
+  const distance = entering ? time - cue.start : cue.end - time;
+  if (distance >= edge) return idle;
+  const key = entering ? "startEffect" : "endEffect";
+  const mode = cue[key] ?? inherited[key];
+  const progress = Math.max(0, distance / edge);
+  if (mode === "fade") return { ...idle, opacity: progress };
+  if (!isCaptionEffect(mode) || mode === "none") return idle;
+  const remaining = (1 - progress) ** 3;
+  const frame = { ...idle, opacity: 1 - 0.35 * remaining };
+  if (mode === "rise" || mode === "fall") {
+    const direction = (mode === "rise") === entering ? 1 : -1;
+    frame.offsetY = direction * height * 0.032 * remaining;
+  } else if (mode === "bounce") {
+    frame.offsetY = -height * 0.045 * Math.abs(Math.cos(progress * Math.PI * 1.5)) * (1 - progress) ** 2;
+  } else {
+    frame.scale = mode === "zoom" ? 1 + 0.22 * remaining : 1 - 0.14 * remaining;
   }
-  const remaining = (1 - incoming) ** 3;
-  return {
-    opacity: 0.65 + 0.35 * (1 - remaining),
-    offsetY: mode === "rise" ? height * 0.032 * remaining : 0,
-    scale: mode === "pop" ? 1 - 0.14 * remaining : 1,
-  };
+  return frame;
+}
+
+// Older projects stored one preset. Only Fade animated both ends.
+export function readCaptionEffects(source) {
+  const result = {};
+  if (["none", "fade", "rise", "pop"].includes(source.effect)) {
+    result.startEffect = source.effect;
+    result.endEffect = source.effect === "fade" ? "fade" : "none";
+  }
+  for (const key of ["startEffect", "endEffect"]) {
+    if (isCaptionEffect(source[key])) result[key] = source[key];
+  }
+  return result;
 }
