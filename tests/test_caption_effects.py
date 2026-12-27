@@ -72,7 +72,15 @@ def main():
         seek(.25)
         assert opacity() == 1
         page.click("#tab-style")
-        page.locator("#stylePanel .more-style > summary").click()
+        for width in (1440, 390):
+            page.set_viewport_size({"width": width, "height": 950})
+            assert not page.locator("#stylePanel .more-style").evaluate("node => node.open")
+            for selector in ("#styleStartEffect", "#styleEndEffect"):
+                assert page.locator(selector).is_visible()
+            page.check("#styleBox")
+            assert page.locator("#boxOptions").is_visible()
+            page.uncheck("#styleBox")
+        page.set_viewport_size({"width": 1440, "height": 950})
         assert page.input_value("#styleStartEffect") == "none"
         assert page.input_value("#styleEndEffect") == "none"
         page.select_option("#styleEndEffect", "fade")

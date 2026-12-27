@@ -184,10 +184,13 @@
               </section>
               <section class="editor-section" aria-labelledby="globalEffectsHeading">
                 <h3 id="globalEffectsHeading">Effects</h3>
-                <div class="editor-row"><label>Start effect<select id="styleStartEffect"><option value="none">None</option></select></label><label>End effect<select id="styleEndEffect"><option value="none">None</option></select></label></div>
                 <div class="editor-row"><label>Outline width<input id="styleOutlineWidth" type="number" inputmode="numeric" min="0" max="12" step="1" value="0"></label><label>Outline color<input id="styleOutline" type="color" value="#000000"></label></div>
                 <label class="style-check"><input id="styleBox" type="checkbox"> Background box</label>
                 <div class="editor-row"><label>Box color<input id="styleBoxColor" type="color" value="#000000"></label><label><span>Box opacity <span id="styleBoxOpacityValue">35%</span></span><input id="styleBoxOpacity" type="range" min="0" max="1" step="0.05" value="0.35"></label></div>
+              </section>
+              <section class="editor-section" id="animationSection" aria-labelledby="animationHeading">
+                <h3 id="animationHeading">Effects</h3>
+                <div class="editor-row"><label>Start effect<select id="styleStartEffect"><option value="none">None</option></select></label><label>End effect<select id="styleEndEffect"><option value="none">None</option></select></label></div>
               </section>
               <div class="editor-footer"><button type="button" class="ghost compact" id="resetStyle">Reset defaults</button><button type="button" class="primary compact" id="applyAllStyle" title="Make every line use the current global style">Apply all</button><span class="hint">Replaces all global style properties; Undo restores them.</span></div>
             </div>

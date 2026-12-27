@@ -2261,8 +2261,7 @@ function refineMockupGlobal() {
   const font = $("styleFont").closest(".field-action"), color = $("styleColor").closest("label"), row = document.createElement("div"); row.className = "mockup-font-row"; font.before(row); row.append(font,color);
   font.querySelector("label").firstChild.textContent = "Font";
   const more = type.querySelector(".more-style"); more.querySelector("summary").textContent = "More typography";
-  const effects = $("styleBox").closest("section"); effects.after(more);
-  more.querySelector("summary").after($("styleStartEffect").closest(".editor-row"));
+  $("animationSection").after(more);
   const help = type.querySelector("details"); if(help) more.append(help);
   const outline = $("styleOutlineWidth").closest("details"), options = document.createElement("div"); options.id = "outlineOptions"; options.append($("styleOutlineWidth").closest(".editor-row"));
   const toggle = document.createElement("label"); toggle.className="effect-toggle"; toggle.innerHTML='<span>Outline</span><input id="styleOutlineEnabled" type="checkbox" role="switch" aria-label="Outline">'; outline.replaceWith(toggle,options);
@@ -2346,23 +2345,47 @@ function drawCaptions(ctx, cues, vw, vh, previewHeight, time = video.currentTime
       ctx.scale(frame.scale, frame.scale);
       ctx.translate(-l.x, -l.y);
     }
-    ctx.beginPath(); ctx.rect(l.x - l.boxWidth / 2, l.y - l.boxHeight / 2, l.boxWidth, l.boxHeight); ctx.clip();
-    ctx.font = fontSpec(l.cue, style, l.size);
-    ctx.textAlign = "center"; ctx.textBaseline = "middle";
-    if (style.box) {
-      ctx.fillStyle = `rgba(${hexToRgb(style.boxColor)},${style.boxOpacity})`;
-      ctx.fillRect(l.x - l.boxWidth / 2, l.y - l.boxHeight / 2, l.boxWidth, l.boxHeight);
-    }
-    l.lines.forEach((line, i) => {
-      const y = l.y - (l.boxHeight - 2 * l.padY) / 2 + (i + .5) * l.size * 1.2;
-      if (style.outlineWidth > 0) {
-        ctx.strokeStyle = style.outline; ctx.lineWidth = style.outlineWidth * scale * 2; ctx.lineJoin = "round";
-        ctx.strokeText(line, l.x, y);
+    if (frame.opacity === 1) {
+      paintCaption(ctx, l, scale);
+    } else if (frame.opacity > 0) {
+      // CSS opacity composites the entire caption, including its background and outline.
+      const left = Math.floor(l.x - l.boxWidth / 2), top = Math.floor(l.y - l.boxHeight / 2);
+      const width = Math.ceil(l.x + l.boxWidth / 2) - left;
+      const height = Math.ceil(l.y + l.boxHeight / 2) - top;
+      if (width > 0 && height > 0) {
+        const canvas = captionLayer;
+        if (canvas.width !== width) canvas.width = width;
+        if (canvas.height !== height) canvas.height = height;
+        const layer = canvas.getContext("2d");
+        layer.clearRect(0, 0, width, height);
+        layer.save();
+        layer.translate(-left, -top);
+        paintCaption(layer, l, scale);
+        layer.restore();
+        ctx.drawImage(canvas, left, top);
       }
-      ctx.fillStyle = style.color; ctx.fillText(line, l.x, y);
-    });
+    }
     ctx.restore();
   }
+}
+
+const captionLayer = document.createElement("canvas");
+function paintCaption(ctx, l, scale) {
+  ctx.beginPath(); ctx.rect(l.x - l.boxWidth / 2, l.y - l.boxHeight / 2, l.boxWidth, l.boxHeight); ctx.clip();
+  ctx.font = fontSpec(l.cue, style, l.size);
+  ctx.textAlign = "center"; ctx.textBaseline = "middle";
+  if (style.box) {
+    ctx.fillStyle = `rgba(${hexToRgb(style.boxColor)},${style.boxOpacity})`;
+    ctx.fillRect(l.x - l.boxWidth / 2, l.y - l.boxHeight / 2, l.boxWidth, l.boxHeight);
+  }
+  l.lines.forEach((line, i) => {
+    const y = l.y - (l.boxHeight - 2 * l.padY) / 2 + (i + .5) * l.size * 1.2;
+    if (style.outlineWidth > 0) {
+      ctx.strokeStyle = style.outline; ctx.lineWidth = style.outlineWidth * scale * 2; ctx.lineJoin = "round";
+      ctx.strokeText(line, l.x, y);
+    }
+    ctx.fillStyle = style.color; ctx.fillText(line, l.x, y);
+  });
 }
 
 async function waitForMedia(element, event, ready, signal) {
