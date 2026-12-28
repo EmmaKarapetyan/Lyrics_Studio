@@ -9,8 +9,8 @@ import { encodeFrames } from "./frame-encoder.js";
 // - video export: frames and captions share explicit timestamps through WebCodecs;
 //   FFmpeg compiled to WebAssembly adds the original audio and writes the MP4
 
-import { captionLayouts, assignLanes, overlaps, laneConflicts, resolveLanes, positionOf, fontOf, fontSpec, FONT_FAMILIES, FONT_NAMES, ARMENIAN_FONT_IDS, LATIN_FONT_IDS, FONT_SAMPLE, FONT_NOTES } from "./caption-layout.js";
-import { CAPTION_EFFECTS, isCaptionEffect, readCaptionEffects, effectDurations, captionEffectFrame } from "./caption-effects.js";
+import { graphemes, captionLayouts, assignLanes, overlaps, laneConflicts, resolveLanes, positionOf, fontOf, fontSpec, FONT_FAMILIES, FONT_NAMES, ARMENIAN_FONT_IDS, LATIN_FONT_IDS, FONT_SAMPLE, FONT_NOTES } from "./caption-layout.js";
+import { CAPTION_EFFECTS, START_ONLY_EFFECTS, isCaptionEffect, readCaptionEffects, effectDurations, captionEffectFrame } from "./caption-effects.js";
 import { tokenizeLines, ctcAlign, lineConfidence } from "./align.js";
 
 const STORAGE_KEY = sessionKey(location.pathname);
@@ -650,7 +650,7 @@ function updateStyleFeedback() {
     $("selectedFitInfo").textContent = `Saved size ${saved} px${rendered === undefined ? " · no active caption at this time" : ""}.`;
     const layout = editingLayouts([b])[0];
     $("captionOverflowInfo").textContent = layout.overflow ? `Line ${selected + 1}: ${clippingReason(layout)}` : "";
-    $("selectedOverflowActions").classList.toggle("hidden", !layout.overflow);
+    $("selectedClipNotice").classList.toggle("hidden", !layout.overflow);
     $("fitCaption").disabled = Boolean(exportController) || !layout.offFrame || layout.glyphOverflow || layout.tooTall;
     $("widenCaption").classList.toggle("hidden", !layout.glyphOverflow || layout.requiredWidth > 100);
     $("widenCaption").textContent = `Widen to ${layout.requiredWidth}%`;
@@ -760,6 +760,16 @@ function updatePreviewMotion(time, { width, height }) {
     const layout = previewEffectCues.get(node);
     if (!layout) continue;
     const frame = boundedMotion(layout, time, width, height);
+    const canvas = node.firstElementChild;
+    if (canvas) {
+      const ctx = canvas.getContext("2d");
+      ctx.save();
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.scale(canvas.width / layout.boxWidth, canvas.height / layout.boxHeight);
+      ctx.translate(layout.boxWidth / 2 - layout.x, layout.boxHeight / 2 - layout.y);
+      paintCaption(ctx, layout, layout.size / (layout.cue.size ?? style.size), frame);
+      ctx.restore();
+    }
     node.style.opacity = frame.opacity === 1 ? "" : String(frame.opacity);
     node.style.transform = frame.offsetX || frame.offsetY || frame.scale !== 1
       ? `translate(calc(-50% + ${frame.offsetX}px), calc(-50% + ${frame.offsetY}px)) scale(${frame.scale})` : "";
@@ -805,6 +815,17 @@ function renderPreview() {
       webkitTextStroke: `${style.outlineWidth * 2 * captionScale}px ${style.outline}`, paintOrder: "stroke fill",
       background: style.box ? `rgba(${hexToRgb(style.boxColor)}, ${style.boxOpacity})` : "transparent"
     });
+    if (Object.hasOwn(START_ONLY_EFFECTS, b.startEffect ?? style.startEffect)) {
+      // Use the export painter throughout the cue so the baseline never shifts at the end of the reveal.
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.ceil(layout.boxWidth * devicePixelRatio);
+      canvas.height = Math.ceil(layout.boxHeight * devicePixelRatio);
+      canvas.style.cssText = "display:block;width:100%;height:100%;pointer-events:none";
+      node.style.padding = "0";
+      node.style.background = "transparent";
+      node.setAttribute("aria-label", b.text);
+      node.replaceChildren(canvas);
+    }
     node.dataset.x = layout.x / bounds.width * 100;
     node.dataset.y = layout.y / bounds.height * 100;
     previewEffectCues.set(node, layout);
@@ -1245,8 +1266,9 @@ function renderInspector() {
       <div class="section-actions"><button type="button" class="ghost compact" id="resetCueFont">Use global font style</button></div>
       <div class="editor-row"><label><span>Size (12–160 px) <span id="sizeScope" class="scope-badge"></span></span><input id="editSize" type="number" min="12" max="160" value="${b.size ?? style.size}"></label><label><span>Box width (%) <span id="widthScope" class="scope-badge"></span></span><input id="editWidth" type="number" min="1" max="100" value="${b.width ?? style.width}"></label></div>
       <div class="cue-effects">
+        <h3>Effects</h3>
         <div class="editor-row">
-          ${["Start", "End"].map(side => `<label>${side} effect<select id="cue${side}Effect"><option value="">Use global</option>${effectOptions()}</select></label>`).join("")}
+          ${["Start", "End"].map(side => `<label>${side} effect<select id="cue${side}Effect"><option value="">Use global</option>${effectOptions(side.toLowerCase() + "Effect")}</select></label>`).join("")}
         </div>
         <div class="duration-labels">
           <span>Start <output id="cueStartSeconds" for="cueStartDuration"></output></span>
@@ -1262,11 +1284,13 @@ function renderInspector() {
         <div class="hint" id="durationLimit"></div>
       </div>
       <div id="selectedFitInfo" class="hint"></div>
-      <div id="captionOverflowInfo" class="hint" role="status"></div>
-      <div id="selectedOverflowActions" class="section-actions hidden"><button type="button" class="ghost compact" id="fitCaption">Fit inside frame</button><button type="button" class="ghost compact" id="widenCaption">Widen box</button><span class="hint">Or keep this placement and choose Export as-is in the clipping review.</span></div>
       <div class="section-actions"><button type="button" class="ghost compact" id="resetCueSize">Use global size</button><button type="button" class="ghost compact" id="resetCueWidth">Use global width</button></div>
       <details class="editor-help"><summary>Style help</summary><p>Inherited values follow Global style. Dragging this caption or choosing local settings creates an override for this line. Reset position, font or size independently. Box width is 1–100% of the picture, with no horizontal padding. Global width changes every line; Selected line width overrides this line only. Wrapping increases height without changing font size. Content outside the box or picture is clipped; increase width, reduce size, move inward or shorten the text. Captions at the same point overlap, with later cues in front.</p></details>
     </section>
+    <div id="selectedClipNotice" class="hidden">
+      <div id="captionOverflowInfo" class="hint" role="status"></div>
+      <div id="selectedOverflowActions" class="section-actions"><button type="button" class="ghost compact" id="fitCaption">Fit inside frame</button><button type="button" class="ghost compact" id="widenCaption">Widen box</button><span class="hint">Or keep this placement and choose Export as-is in the clipping review.</span></div>
+    </div>
     <div class="editor-footer"><button type="button" class="ghost compact" id="useGlobal">Reset position &amp; font</button><button type="button" class="danger compact" id="deleteSelected">Delete line</button></div>`;
   $("editText").oninput = e => { b.text = e.target.value; renderPreview(); updateStyleFeedback(); renderBlocks(); renderTimeline(); };
   bindBoundedNumber($("editSize"), { min: 12, max: 160, get: () => b.size ?? style.size, apply: value => { b.size = value; renderPreview(); updateStyleFeedback(); } });
@@ -1291,7 +1315,7 @@ function renderInspector() {
     input.value = b[key] ?? "";
     input.onchange = () => {
       pushUndo();
-      if (isCaptionEffect(input.value)) b[key] = input.value;
+      if (isCaptionEffect(input.value, key)) b[key] = input.value;
       else delete b[key];
       updateCueDurations(b);
       updateStyleFeedback();
@@ -2154,14 +2178,15 @@ $("armenianFontSamples").addEventListener("toggle", () => {
     button.onclick = () => { $("styleFont").value = id; setStyle({ font: id }, button); styleEditTarget = null; };
   }
 });
-function effectOptions() {
-  return Object.entries(CAPTION_EFFECTS).map(([value, label]) => `<option value="${value}">${label}</option>`).join("");
+function effectOptions(key) {
+  const options = key === "startEffect" ? { ...CAPTION_EFFECTS, ...START_ONLY_EFFECTS } : CAPTION_EFFECTS;
+  return Object.entries(options).map(([value, label]) => `<option value="${value}">${label}</option>`).join("");
 }
 for (const [id, key] of [["styleStartEffect", "startEffect"], ["styleEndEffect", "endEffect"]]) {
   const input = $(id);
-  input.innerHTML = effectOptions();
+  input.innerHTML = effectOptions(key);
   input.onchange = () => {
-    if (isCaptionEffect(input.value)) setStyle({ [key]: input.value }, input);
+    if (isCaptionEffect(input.value, key)) setStyle({ [key]: input.value }, input);
   };
 }
 $("styleFont").innerHTML = fontOptions();
@@ -2335,7 +2360,7 @@ function compactSelected(cue) {
   $("editSize").closest(".field-action").querySelector("label span").firstChild.textContent = "Text size ";
   panel.querySelectorAll(".section-actions:empty,.section-heading:empty").forEach(node => node.remove());
   $("deleteSelected").classList.replace("danger","ghost");
-  const footer = panel.querySelector(".editor-footer"); footer.prepend($("useGlobal")); $("useGlobal").textContent = "Reset";
+  const footer = panel.querySelector(".editor-footer"); footer.prepend($("useGlobal"));
   if(help) help.hidden=true;
   for(const id of ["cueFont","cueWeight","cueItalic"]) $(id).querySelector('option[value=""]')?.remove();
   section.classList.add("selected-position");
@@ -2449,7 +2474,7 @@ function drawCaptions(ctx, cues, vw, vh, previewHeight, time = video.currentTime
       ctx.translate(-l.x, -l.y);
     }
     if (frame.opacity === 1) {
-      paintCaption(ctx, l, scale);
+      paintCaption(ctx, l, scale, frame);
     } else if (frame.opacity > 0) {
       // CSS opacity composites the entire caption, including its background and outline.
       const left = Math.floor(l.x - l.boxWidth / 2), top = Math.floor(l.y - l.boxHeight / 2);
@@ -2463,7 +2488,7 @@ function drawCaptions(ctx, cues, vw, vh, previewHeight, time = video.currentTime
         layer.clearRect(0, 0, width, height);
         layer.save();
         layer.translate(-left, -top);
-        paintCaption(layer, l, scale);
+        paintCaption(layer, l, scale, frame);
         layer.restore();
         ctx.drawImage(canvas, left, top);
       }
@@ -2473,7 +2498,26 @@ function drawCaptions(ctx, cues, vw, vh, previewHeight, time = video.currentTime
 }
 
 const captionLayer = document.createElement("canvas");
-function paintCaption(ctx, l, scale) {
+// Count visible units in the original text so a word split across wrapped rows appears together.
+function revealedLines(layout, frame) {
+  if (!frame.reveal) return layout.lines;
+  const units = frame.reveal === "typewriter"
+    ? graphemes(layout.cue.text).filter(char => char.trim())
+    : layout.cue.text.match(/\S+/gu) ?? [];
+  const count = Math.min(units.length, Math.floor(frame.progress * units.length + 1e-8) + 1);
+  let remaining = units.slice(0, count).join("").length;
+  return layout.lines.map(line => {
+    let end = 0;
+    for (const char of line) {
+      if (remaining <= 0) break;
+      if (char.trim()) remaining -= char.length;
+      end += char.length;
+    }
+    return line.slice(0, end);
+  });
+}
+
+function paintCaption(ctx, l, scale, frame) {
   ctx.beginPath(); ctx.rect(l.x - l.boxWidth / 2, l.y - l.boxHeight / 2, l.boxWidth, l.boxHeight); ctx.clip();
   ctx.font = fontSpec(l.cue, style, l.size);
   ctx.textAlign = "center"; ctx.textBaseline = "middle";
@@ -2481,13 +2525,21 @@ function paintCaption(ctx, l, scale) {
     ctx.fillStyle = `rgba(${hexToRgb(style.boxColor)},${style.boxOpacity})`;
     ctx.fillRect(l.x - l.boxWidth / 2, l.y - l.boxHeight / 2, l.boxWidth, l.boxHeight);
   }
-  l.lines.forEach((line, i) => {
+  if (frame.blur) ctx.filter = `blur(${frame.blur * l.size * 0.12 * ctx.getTransform().a}px)`;
+  revealedLines(l, frame).forEach((line, i) => {
+    if (!line) return;
+    // Anchor partial rows to the full row's left edge, including when seeking backwards.
+    let x = l.x;
+    if (frame.reveal) {
+      ctx.textAlign = "left";
+      x -= ctx.measureText(l.lines[i]).width / 2;
+    }
     const y = l.y - (l.boxHeight - 2 * l.padY) / 2 + (i + .5) * l.size * 1.2;
     if (style.outlineWidth > 0) {
       ctx.strokeStyle = style.outline; ctx.lineWidth = style.outlineWidth * scale * 2; ctx.lineJoin = "round";
-      ctx.strokeText(line, l.x, y);
+      ctx.strokeText(line, x, y);
     }
-    ctx.fillStyle = style.color; ctx.fillText(line, l.x, y);
+    ctx.fillStyle = style.color; ctx.fillText(line, x, y);
   });
 }
 

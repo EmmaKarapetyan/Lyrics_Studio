@@ -9,7 +9,14 @@ export const CAPTION_EFFECTS = Object.freeze({
   pop: "Soft pop",
 });
 
-export function isCaptionEffect(value) {
+export const START_ONLY_EFFECTS = Object.freeze({
+  typewriter: "Typewriter",
+  wordReveal: "Word Reveal",
+  blurIn: "Blur In",
+});
+
+export function isCaptionEffect(value, key) {
+  if (key === "startEffect" && typeof value === "string" && Object.hasOwn(START_ONLY_EFFECTS, value)) return true;
   return typeof value === "string" && Object.hasOwn(CAPTION_EFFECTS, value);
 }
 
@@ -44,6 +51,10 @@ export function captionEffectFrame(cue, inherited, time, height) {
   const key = entering ? "startEffect" : "endEffect";
   const mode = cue[key] ?? inherited[key];
   const progress = Math.max(0, distance / edge);
+  if (entering && mode === "blurIn") return { ...idle, blur: (1 - progress) ** 2 };
+  if (entering && (mode === "typewriter" || mode === "wordReveal")) {
+    return { ...idle, reveal: mode, progress };
+  }
   if (mode === "fade") return { ...idle, opacity: progress };
   if (!isCaptionEffect(mode) || mode === "none") return idle;
   const remaining = (1 - progress) ** 3;
@@ -67,7 +78,7 @@ export function readCaptionEffects(source) {
     result.endEffect = source.effect === "fade" ? "fade" : "none";
   }
   for (const key of ["startEffect", "endEffect"]) {
-    if (isCaptionEffect(source[key])) result[key] = source[key];
+    if (isCaptionEffect(source[key], key)) result[key] = source[key];
   }
   return result;
 }

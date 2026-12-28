@@ -63,7 +63,7 @@ export function keepInside(middle, size, start, length, margin) {
   return low > high ? start + length / 2 : Math.min(high, Math.max(low, middle));
 }
 const graphemeSegmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
-const graphemes = text => [...graphemeSegmenter.segment(text)].map(part => part.segment);
+export const graphemes = text => [...graphemeSegmenter.segment(text)].map(part => part.segment);
 
 function placeCaptions(ctx, cues, style, width, height, scale) {
   const ordered = [...cues].sort((a, b) => a.start - b.start || String(a.id).localeCompare(String(b.id)));

@@ -144,6 +144,24 @@ def main():
         assert save()["style"]["startEffect"] == "pop"
         open_project(saved)
         page.set_viewport_size({"width": 1440, "height": 950})
+        # Start-only effects keep the full Armenian layout throughout the reveal.
+        page.click("#tab-selected")
+        assert page.inner_text(".cue-effects h3") == "Effects"
+        assert page.locator("#selectedClipNotice + .editor-footer #useGlobal").count() == 1
+        for mode in ("typewriter", "wordReveal", "blurIn"):
+            for prefix in ("cue", "style"):
+                assert page.locator(f"#{prefix}StartEffect option[value={mode}]").count() == 1
+                assert page.locator(f"#{prefix}EndEffect option[value={mode}]").count() == 0
+            seek(2.15)
+            page.select_option("#cueStartEffect", mode)
+            surface = page.locator(".subtitle-overlay canvas").first
+            bounds = surface.bounding_box()
+            early = surface.evaluate("canvas => canvas.toDataURL()")
+            seek(2.9)
+            assert surface.bounding_box() == bounds
+            assert surface.evaluate("canvas => canvas.toDataURL()") != early
+            assert save()["blocks"][1]["startEffect"] == mode
+
         # Shortening a line must never commit the other handle's temporary duration.
         for side, other, arrow in [("Start", "End", "ArrowLeft"), ("End", "Start", "ArrowRight")]:
             moved = side.lower() + "Duration"
