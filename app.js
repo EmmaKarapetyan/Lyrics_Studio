@@ -10,7 +10,7 @@ import { encodeFrames } from "./frame-encoder.js";
 //   FFmpeg compiled to WebAssembly adds the original audio and writes the MP4
 
 import { graphemes, captionLayouts, assignLanes, overlaps, laneConflicts, resolveLanes, positionOf, fontOf, fontSpec, FONT_FAMILIES, FONT_NAMES, ARMENIAN_FONT_IDS, LATIN_FONT_IDS, FONT_SAMPLE, FONT_NOTES } from "./caption-layout.js";
-import { CAPTION_EFFECTS, START_ONLY_EFFECTS, isCaptionEffect, readCaptionEffects, effectDurations, captionEffectFrame } from "./caption-effects.js";
+import { CAPTION_EFFECTS, START_ONLY_EFFECTS, END_ONLY_EFFECTS, isCaptionEffect, readCaptionEffects, effectDurations, captionEffectFrame } from "./caption-effects.js";
 import { tokenizeLines, ctcAlign, lineConfidence } from "./align.js";
 
 const STORAGE_KEY = sessionKey(location.pathname);
@@ -815,7 +815,8 @@ function renderPreview() {
       webkitTextStroke: `${style.outlineWidth * 2 * captionScale}px ${style.outline}`, paintOrder: "stroke fill",
       background: style.box ? `rgba(${hexToRgb(style.boxColor)}, ${style.boxOpacity})` : "transparent"
     });
-    if (Object.hasOwn(START_ONLY_EFFECTS, b.startEffect ?? style.startEffect)) {
+    if (Object.hasOwn(START_ONLY_EFFECTS, b.startEffect ?? style.startEffect) ||
+        Object.hasOwn(END_ONLY_EFFECTS, b.endEffect ?? style.endEffect)) {
       // Use the export painter throughout the cue so the baseline never shifts at the end of the reveal.
       const canvas = document.createElement("canvas");
       canvas.width = Math.ceil(layout.boxWidth * devicePixelRatio);
@@ -2179,7 +2180,8 @@ $("armenianFontSamples").addEventListener("toggle", () => {
   }
 });
 function effectOptions(key) {
-  const options = key === "startEffect" ? { ...CAPTION_EFFECTS, ...START_ONLY_EFFECTS } : CAPTION_EFFECTS;
+  const extra = key === "startEffect" ? START_ONLY_EFFECTS : END_ONLY_EFFECTS;
+  const options = { ...CAPTION_EFFECTS, ...extra };
   return Object.entries(options).map(([value, label]) => `<option value="${value}">${label}</option>`).join("");
 }
 for (const [id, key] of [["styleStartEffect", "startEffect"], ["styleEndEffect", "endEffect"]]) {
@@ -2525,6 +2527,22 @@ function paintCaption(ctx, l, scale, frame) {
     ctx.fillStyle = `rgba(${hexToRgb(style.boxColor)},${style.boxOpacity})`;
     ctx.fillRect(l.x - l.boxWidth / 2, l.y - l.boxHeight / 2, l.boxWidth, l.boxHeight);
   }
+  if (frame.textOpacity !== undefined) ctx.globalAlpha *= frame.textOpacity;
+  if (frame.glow) {
+    ctx.shadowColor = `rgba(${hexToRgb(style.color)}, ${frame.glow})`;
+    ctx.shadowBlur = l.size * 0.45 * ctx.getTransform().a;
+  }
+  if (frame.tilt) {
+    ctx.translate(l.x, l.y);
+    ctx.rotate(frame.tilt);
+    // Fit the rotated text within the stationary box, even without background padding.
+    const textWidth = Math.max(...l.lines.map(line => ctx.measureText(line).width));
+    const textHeight = l.boxHeight - 2 * l.padY;
+    const sine = Math.abs(Math.sin(frame.tilt));
+    const fit = Math.min(1, l.boxWidth / (textWidth + textHeight * sine), l.boxHeight / (textHeight + textWidth * sine));
+    ctx.scale(fit, fit);
+    ctx.translate(-l.x, -l.y);
+  }
   if (frame.blur) ctx.filter = `blur(${frame.blur * l.size * 0.12 * ctx.getTransform().a}px)`;
   revealedLines(l, frame).forEach((line, i) => {
     if (!line) return;
@@ -2535,11 +2553,27 @@ function paintCaption(ctx, l, scale, frame) {
       x -= ctx.measureText(l.lines[i]).width / 2;
     }
     const y = l.y - (l.boxHeight - 2 * l.padY) / 2 + (i + .5) * l.size * 1.2;
+    const wipe = frame.wipeLeft !== undefined || frame.wipeRight !== undefined;
+    if (wipe) {
+      const width = ctx.measureText(line).width + 2 * (style.outlineWidth * scale + l.size * 0.06);
+      const left = frame.wipeLeft ?? 0;
+      const right = frame.wipeRight ?? 1;
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(x + (left - 0.5) * width, l.y - l.boxHeight / 2, (right - left) * width, l.boxHeight);
+      ctx.clip();
+    }
     if (style.outlineWidth > 0) {
       ctx.strokeStyle = style.outline; ctx.lineWidth = style.outlineWidth * scale * 2; ctx.lineJoin = "round";
       ctx.strokeText(line, x, y);
     }
-    ctx.fillStyle = style.color; ctx.fillText(line, x, y);
+    ctx.fillStyle = style.color;
+    ctx.fillText(line, x, y);
+    if (wipe) ctx.restore();
+    if (frame.underline) {
+      const width = ctx.measureText(line).width;
+      ctx.fillRect(x - width / 2, y + l.size * 0.51, width * frame.underline, l.size * 0.055);
+    }
   });
 }
 

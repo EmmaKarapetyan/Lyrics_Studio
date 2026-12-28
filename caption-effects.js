@@ -13,11 +13,23 @@ export const START_ONLY_EFFECTS = Object.freeze({
   typewriter: "Typewriter",
   wordReveal: "Word Reveal",
   blurIn: "Blur In",
+  wipeIn: "Wipe In",
+  softGlow: "Soft Glow",
+  tiltIn: "Tilt In",
+  underlineDraw: "Underline Draw",
+});
+
+export const END_ONLY_EFFECTS = Object.freeze({
+  blurOut: "Blur Out",
+  wipeOut: "Wipe Out",
+  letterErase: "Letter Erase",
 });
 
 export function isCaptionEffect(value, key) {
-  if (key === "startEffect" && typeof value === "string" && Object.hasOwn(START_ONLY_EFFECTS, value)) return true;
-  return typeof value === "string" && Object.hasOwn(CAPTION_EFFECTS, value);
+  if (typeof value !== "string") return false;
+  if (key === "startEffect" && Object.hasOwn(START_ONLY_EFFECTS, value)) return true;
+  if (key === "endEffect" && Object.hasOwn(END_ONLY_EFFECTS, value)) return true;
+  return Object.hasOwn(CAPTION_EFFECTS, value);
 }
 
 export function effectDurations(cue, inherited) {
@@ -55,6 +67,13 @@ export function captionEffectFrame(cue, inherited, time, height) {
   if (entering && (mode === "typewriter" || mode === "wordReveal")) {
     return { ...idle, reveal: mode, progress };
   }
+  if (mode === "blurOut") return { ...idle, blur: 1 - progress, textOpacity: progress };
+  if (mode === "wipeIn") return { ...idle, wipeRight: progress };
+  if (mode === "wipeOut") return { ...idle, wipeLeft: 1 - progress };
+  if (mode === "softGlow") return { ...idle, glow: (1 - progress) ** 2 };
+  if (mode === "tiltIn") return { ...idle, tilt: -0.075 * (1 - progress) ** 2 };
+  if (mode === "letterErase") return { ...idle, reveal: "typewriter", progress };
+  if (mode === "underlineDraw") return { ...idle, underline: progress };
   if (mode === "fade") return { ...idle, opacity: progress };
   if (!isCaptionEffect(mode) || mode === "none") return idle;
   const remaining = (1 - progress) ** 3;

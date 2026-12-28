@@ -148,7 +148,7 @@ def main():
         page.click("#tab-selected")
         assert page.inner_text(".cue-effects h3") == "Effects"
         assert page.locator("#selectedClipNotice + .editor-footer #useGlobal").count() == 1
-        for mode in ("typewriter", "wordReveal", "blurIn"):
+        for mode in ("typewriter", "wordReveal", "blurIn", "wipeIn", "softGlow", "tiltIn", "underlineDraw"):
             for prefix in ("cue", "style"):
                 assert page.locator(f"#{prefix}StartEffect option[value={mode}]").count() == 1
                 assert page.locator(f"#{prefix}EndEffect option[value={mode}]").count() == 0
@@ -161,6 +161,21 @@ def main():
             assert surface.bounding_box() == bounds
             assert surface.evaluate("canvas => canvas.toDataURL()") != early
             assert save()["blocks"][1]["startEffect"] == mode
+
+        page.select_option("#cueStartEffect", "none")
+        for mode in ("blurOut", "wipeOut", "letterErase"):
+            for prefix in ("cue", "style"):
+                assert page.locator(f"#{prefix}EndEffect option[value={mode}]").count() == 1
+                assert page.locator(f"#{prefix}StartEffect option[value={mode}]").count() == 0
+            seek(2.9)
+            page.select_option("#cueEndEffect", mode)
+            surface = page.locator(".subtitle-overlay canvas").first
+            bounds = surface.bounding_box()
+            steady = surface.evaluate("canvas => canvas.toDataURL()")
+            seek(3.73)
+            assert surface.bounding_box() == bounds
+            assert surface.evaluate("canvas => canvas.toDataURL()") != steady
+            assert save()["blocks"][1]["endEffect"] == mode
 
         # Shortening a line must never commit the other handle's temporary duration.
         for side, other, arrow in [("Start", "End", "ArrowLeft"), ("End", "Start", "ArrowRight")]:
