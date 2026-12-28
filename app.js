@@ -112,6 +112,9 @@ function sanitizeBlocks(list) {
     for (const key of ["startDuration", "endDuration"]) {
       if (Number.isFinite(source[key]) && source[key] > 0) b[key] = source[key];
     }
+    if (["startDuration", "endDuration"].includes(source.durationPriority) && b[source.durationPriority]) {
+      b.durationPriority = source.durationPriority;
+    }
     if (source.unsure === true) b.unsure = true;
     return b;
   })));
@@ -622,7 +625,7 @@ function activeBlock() {
   return blocks.findIndex((b, index) => isShown(index) && video.currentTime >= b.start && video.currentTime < b.end);
 }
 
-const cueStyleKeys = [...Object.keys(style), "startDuration", "endDuration"];
+const cueStyleKeys = [...Object.keys(style), "startDuration", "endDuration", "durationPriority"];
 function resetCueStyle(cue, keys) {
   pushUndo(); for (const key of keys) delete cue[key];
   renderAll(); if (keys.some(key => ["font", "weight", "italic"].includes(key))) refreshFonts();
@@ -1306,12 +1309,14 @@ function renderInspector() {
       const other = start ? timing.end : timing.start;
       const requested = start ? position : length - position;
       const minimum = Math.min(0.01, length / 2);
-      const duration = Math.max(minimum, Math.min(length - other, Math.round(requested * 100) / 100));
+      const maximum = length - (timing.limited && other ? minimum : other);
+      const duration = Math.max(minimum, Math.min(maximum, Math.round(requested * 100) / 100));
       if (!editing) pushUndo();
       editing = true;
-      // Keep the other handle stationary when editing a previously shortened transition.
-      if (timing.limited && other) b[start ? "endDuration" : "startDuration"] = other;
       b[key] = duration;
+      // Only the moved handle gets a new preference. The opposite duration may be automatic.
+      if (timing.limited && effectDurations(b, style).limited) b.durationPriority = key;
+      else delete b.durationPriority;
       updateCueDurations(b);
       updateStyleFeedback();
       renderPreview();
@@ -1329,7 +1334,7 @@ function renderInspector() {
       moveHandle(slider.valueAsNumber + positions[event.key]);
     };
     slider.onchange = slider.onkeyup = slider.onblur = slider.onpointerup = () => { editing = false; };
-    $("cue" + side + "Auto").onclick = () => resetCueStyle(b, [key]);
+    $("cue" + side + "Auto").onclick = () => resetCueStyle(b, [key, "durationPriority"]);
   }
   updateCueDurations(b);
   $("useGlobal").onclick = () => resetCueStyle(b, cueStyleKeys);

@@ -18,7 +18,15 @@ export function effectDurations(cue, inherited) {
   const automatic = Math.min(0.28, length * 0.22);
   const start = (cue.startEffect ?? inherited.startEffect) === "none" ? 0 : cue.startDuration ?? automatic;
   const end = (cue.endEffect ?? inherited.endEffect) === "none" ? 0 : cue.endDuration ?? automatic;
-  // Retain the requested durations if the line is later extended.
+  // A handle moved while the effects were compressed sets the split until both fit.
+  if (start + end > length && start && end) {
+    if (cue.durationPriority === "startDuration" && start < length) {
+      return { start, end: length - start, limited: true };
+    }
+    if (cue.durationPriority === "endDuration" && end < length) {
+      return { start: length - end, end, limited: true };
+    }
+  }
   const factor = start + end > length ? length / (start + end) : 1;
   return { start: start * factor, end: end * factor, limited: factor < 1 };
 }

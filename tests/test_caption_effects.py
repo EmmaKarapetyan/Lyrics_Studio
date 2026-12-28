@@ -144,6 +144,36 @@ def main():
         assert save()["style"]["startEffect"] == "pop"
         open_project(saved)
         page.set_viewport_size({"width": 1440, "height": 950})
+        # Shortening a line must never commit the other handle's temporary duration.
+        for side, other, arrow in [("Start", "End", "ArrowLeft"), ("End", "Start", "ArrowRight")]:
+            moved = side.lower() + "Duration"
+            untouched = other.lower() + "Duration"
+            for auto in (False, True):
+                cue = {"id": "short", "text": "Test", "start": .1, "end": 1.1, moved: .36 if auto else .35}
+                if not auto:
+                    cue[untouched] = .35
+                open_project({"lyrics": "Test", "blocks": [cue], "style": {"startEffect": "fade", "endEffect": "fade"}})
+                seek(.2)
+                page.click("#tab-selected")
+                page.fill("#editEnd", "0.50")
+                page.locator("#editEnd").blur()
+                before = save()["blocks"][0]
+                assert before["end"] == .5
+                page.press(f"#cue{side}Duration", arrow)
+                edited = save()
+                after = edited["blocks"][0]
+                assert after[moved] == (.31 if auto else .19)
+                assert after.get(untouched) == cue.get(untouched)
+                page.click("#undo")
+                assert save()["blocks"][0] == before
+                page.click("#redo")
+                assert save()["blocks"][0] == after
+                open_project(edited)
+                page.fill("#editEnd", "1.10")
+                page.locator("#editEnd").blur()
+                assert page.inner_text(f"#cue{other}Seconds") == ("0.22 s" if auto else "0.35 s")
+                assert page.get_attribute(f"#cue{other}Auto", "aria-pressed") == str(auto).lower()
+        open_project(saved)
         if args.mp4:
             with page.expect_download(timeout=55000) as download:
                 page.click("#exportVideo")
