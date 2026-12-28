@@ -1289,7 +1289,7 @@ function renderInspector() {
     </section>
     <div id="selectedClipNotice" class="hidden">
       <div id="captionOverflowInfo" class="hint" role="status"></div>
-      <div id="selectedOverflowActions" class="section-actions"><button type="button" class="ghost compact" id="fitCaption">Fit inside frame</button><button type="button" class="ghost compact" id="widenCaption">Widen box</button><span class="hint">Or keep this placement and choose Export as-is in the clipping review.</span></div>
+      <div id="selectedOverflowActions" class="section-actions"><button type="button" class="ghost compact" id="fitCaption">Fit inside frame</button><button type="button" class="ghost compact" id="widenCaption">Widen box</button></div>
     </div>
     <div class="editor-footer"><button type="button" class="ghost compact" id="useGlobal">Reset position &amp; font</button><button type="button" class="danger compact" id="deleteSelected">Delete line</button></div>`;
   $("editText").oninput = e => { b.text = e.target.value; renderPreview(); updateStyleFeedback(); renderBlocks(); renderTimeline(); };
