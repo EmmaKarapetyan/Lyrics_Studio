@@ -734,15 +734,32 @@ function captionReferenceHeight(bounds = getMediaBounds()) {
 
 const measureContext = document.createElement("canvas").getContext("2d");
 const previewEffectCues = new WeakMap();
-function updatePreviewMotion(time, height) {
+function boundedMotion(layout, time, width, height) {
+  const frame = captionEffectFrame(layout.cue, style, time, height);
+  let offsetX = 0;
+  let offsetY = frame.offsetY;
+  if (frame.scale > 1 && !layout.offFrame) {
+    // Keep the full zoom where possible, moving only as far as the nearest edge requires.
+    frame.scale = Math.min(frame.scale, width / layout.boxWidth, height / layout.boxHeight);
+    const halfWidth = layout.boxWidth * frame.scale / 2;
+    const halfHeight = layout.boxHeight * frame.scale / 2;
+    offsetX = Math.max(halfWidth, Math.min(layout.x, width - halfWidth)) - layout.x;
+    offsetY = Math.max(halfHeight, Math.min(layout.y, height - halfHeight)) - layout.y;
+  } else if (offsetY) {
+    const halfHeight = layout.boxHeight / 2;
+    offsetY = Math.max(Math.min(0, halfHeight - layout.y), Math.min(offsetY, Math.max(0, height - layout.y - halfHeight)));
+  }
+  return { ...frame, offsetX, offsetY };
+}
+
+function updatePreviewMotion(time, { width, height }) {
   for (const node of overlay.children) {
     const layout = previewEffectCues.get(node);
     if (!layout) continue;
-    const frame = captionEffectFrame(layout.cue, style, time, height);
-    const offsetY = Math.max(Math.min(0, layout.boxHeight / 2 - layout.y), Math.min(frame.offsetY, Math.max(0, height - layout.y - layout.boxHeight / 2)));
+    const frame = boundedMotion(layout, time, width, height);
     node.style.opacity = frame.opacity === 1 ? "" : String(frame.opacity);
-    node.style.transform = offsetY || frame.scale !== 1
-      ? `translate(-50%, calc(-50% + ${offsetY}px)) scale(${frame.scale})` : "";
+    node.style.transform = frame.offsetX || frame.offsetY || frame.scale !== 1
+      ? `translate(calc(-50% + ${frame.offsetX}px), calc(-50% + ${frame.offsetY}px)) scale(${frame.scale})` : "";
   }
 }
 
@@ -759,7 +776,7 @@ function renderPreview() {
   $("previewSelected").disabled = !blocks[selected] || !mediaFile || Boolean(exportController);
   updateGlobalHandle();
   const key = JSON.stringify([active, style, bounds.width, bounds.height, bounds.left - wrap.left, bounds.top - wrap.top, selected, activeTab, Boolean(exportController), captionScale]);
-  if (key === shownKey) { updatePreviewMotion(video.currentTime, bounds.height); return; }
+  if (key === shownKey) { updatePreviewMotion(video.currentTime, bounds); return; }
   shownKey = key;
   overlay.replaceChildren();
   overlay.style.clipPath = `inset(${bounds.top - wrap.top}px ${Math.max(0, wrap.right - bounds.left - bounds.width)}px ${Math.max(0, wrap.bottom - bounds.top - bounds.height)}px ${bounds.left - wrap.left}px)`;
@@ -790,7 +807,7 @@ function renderPreview() {
     previewEffectCues.set(node, layout);
     overlay.appendChild(node);
   }
-  updatePreviewMotion(video.currentTime, bounds.height);
+  updatePreviewMotion(video.currentTime, bounds);
 }
 
 // The area inside the preview that the video picture really covers (without black bars).
@@ -1181,14 +1198,18 @@ function updateCueDurations(cue) {
     const slider = $("cue" + side + "Duration");
     const requested = cue[key + "Duration"];
     const seconds = timing[key];
-    slider.max = Math.max(0.01, Math.ceil(length * 100) / 100);
+    slider.max = length;
     slider.disabled = !seconds || Boolean(exportController);
-    slider.value = seconds ? requested ?? 0 : 0;
-    const value = seconds ? (requested ? "" : "Auto ") + seconds.toFixed(2) + " s" : "Off";
-    slider.setAttribute("aria-valuetext", value);
-    slider.title = "Slide fully left for automatic timing";
+    slider.value = key === "start" ? seconds : length - seconds;
+    const value = seconds ? seconds.toFixed(2) + " s" : "Off";
+    const auto = $("cue" + side + "Auto");
+    auto.disabled = slider.disabled;
+    auto.setAttribute("aria-pressed", String(!requested));
+    slider.setAttribute("aria-valuetext", value + (seconds && !requested ? " automatic" : ""));
     $("cue" + side + "Seconds").textContent = value;
+    $("durationTrack").style.setProperty("--" + key, (100 * seconds / length) + "%");
   }
+  $("durationTrack").classList.toggle("close-handles", timing.start + timing.end > length * 0.9);
   $("durationLimit").textContent = timing.limited ? `Effects shortened to fit ${length.toFixed(2)} s. Shown times are effective.` : "";
 }
 
@@ -1221,12 +1242,20 @@ function renderInspector() {
       <div class="section-actions"><button type="button" class="ghost compact" id="resetCueFont">Use global font style</button></div>
       <div class="editor-row"><label><span>Size (12–160 px) <span id="sizeScope" class="scope-badge"></span></span><input id="editSize" type="number" min="12" max="160" value="${b.size ?? style.size}"></label><label><span>Box width (%) <span id="widthScope" class="scope-badge"></span></span><input id="editWidth" type="number" min="1" max="100" value="${b.width ?? style.width}"></label></div>
       <div class="cue-effects">
-        ${["Start", "End"].map(side => `<div class="editor-row">
-          <label>${side} effect<select id="cue${side}Effect"><option value="">Use global</option>${effectOptions()}</select></label>
-          <label><span>Duration <output id="cue${side}Seconds" for="cue${side}Duration"></output></span>
-            <input type="range" class="range" id="cue${side}Duration" aria-label="${side} effect duration" min="0" step="0.01">
-          </label>
-        </div>`).join("")}
+        <div class="editor-row">
+          ${["Start", "End"].map(side => `<label>${side} effect<select id="cue${side}Effect"><option value="">Use global</option>${effectOptions()}</select></label>`).join("")}
+        </div>
+        <div class="duration-labels">
+          <span>Start <output id="cueStartSeconds" for="cueStartDuration"></output></span>
+          <span>End <output id="cueEndSeconds" for="cueEndDuration"></output></span>
+        </div>
+        <div id="durationTrack">
+          <input type="range" id="cueStartDuration" aria-label="Start effect duration" min="0" step="any">
+          <input type="range" id="cueEndDuration" aria-label="End effect duration" min="0" step="any">
+        </div>
+        <div class="duration-labels">
+          ${["Start", "End"].map(side => `<button type="button" class="ghost compact" id="cue${side}Auto" aria-label="Automatic ${side.toLowerCase()} duration">Auto</button>`).join("")}
+        </div>
         <div class="hint" id="durationLimit"></div>
       </div>
       <div id="selectedFitInfo" class="hint"></div>
@@ -1269,17 +1298,38 @@ function renderInspector() {
   for (const side of ["Start", "End"]) {
     const slider = $("cue" + side + "Duration");
     const key = side.toLowerCase() + "Duration";
+    const start = side === "Start";
     let editing = false;
-    slider.oninput = () => {
+    function moveHandle(position) {
+      const length = b.end - b.start;
+      const timing = effectDurations(b, style);
+      const other = start ? timing.end : timing.start;
+      const requested = start ? position : length - position;
+      const minimum = Math.min(0.01, length / 2);
+      const duration = Math.max(minimum, Math.min(length - other, Math.round(requested * 100) / 100));
       if (!editing) pushUndo();
       editing = true;
-      if (slider.valueAsNumber > 0) b[key] = slider.valueAsNumber;
-      else delete b[key];
+      // Keep the other handle stationary when editing a previously shortened transition.
+      if (timing.limited && other) b[start ? "endDuration" : "startDuration"] = other;
+      b[key] = duration;
       updateCueDurations(b);
       updateStyleFeedback();
       renderPreview();
+    }
+    slider.oninput = () => moveHandle(slider.valueAsNumber);
+    slider.onkeydown = event => {
+      const step = event.shiftKey ? 0.1 : 0.01;
+      const positions = {
+        ArrowLeft: -step, ArrowDown: -step, ArrowRight: step, ArrowUp: step,
+        PageDown: -0.1, PageUp: 0.1, Home: -Number(slider.max), End: Number(slider.max)
+      };
+      if (!Object.hasOwn(positions, event.key)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      moveHandle(slider.valueAsNumber + positions[event.key]);
     };
-    slider.onchange = slider.onblur = () => { editing = false; };
+    slider.onchange = slider.onkeyup = slider.onblur = slider.onpointerup = () => { editing = false; };
+    $("cue" + side + "Auto").onclick = () => resetCueStyle(b, [key]);
   }
   updateCueDurations(b);
   $("useGlobal").onclick = () => resetCueStyle(b, cueStyleKeys);
@@ -2386,11 +2436,10 @@ function drawCaptions(ctx, cues, vw, vh, previewHeight, time = video.currentTime
   for (const l of captionLayouts(ctx, cues, style, vw, vh, scale)) {
     ctx.save();
     ctx.beginPath(); ctx.rect(0, 0, vw, vh); ctx.clip();
-    const frame = captionEffectFrame(l.cue, style, time, vh);
+    const frame = boundedMotion(l, time, vw, vh);
     ctx.globalAlpha *= frame.opacity;
-    const offsetY = Math.max(Math.min(0, l.boxHeight / 2 - l.y), Math.min(frame.offsetY, Math.max(0, vh - l.y - l.boxHeight / 2)));
-    if (offsetY || frame.scale !== 1) {
-      ctx.translate(l.x, l.y + offsetY);
+    if (frame.offsetX || frame.offsetY || frame.scale !== 1) {
+      ctx.translate(l.x + frame.offsetX, l.y + frame.offsetY);
       ctx.scale(frame.scale, frame.scale);
       ctx.translate(-l.x, -l.y);
     }

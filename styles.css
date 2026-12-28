@@ -1521,8 +1521,34 @@ body.tapping .float-undo {
 
 #cuePositionReadout { margin-bottom: 6px; }
 .cue-effects { margin-top: 14px; }
-.cue-effects output { color: #b9cdfb; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.cue-effects label > span { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 6px; }
-.cue-effects input[type=range] { min-width: 0; width: 100%; height: 32px; margin: 0; }
-.cue-effects input:disabled { opacity: .45; }
+
+.duration-labels { display: flex; justify-content: space-between; font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.duration-labels span:first-child { color: #92bdff; }
+.duration-labels span:last-child { color: #ffcb80; }
+.duration-labels button[aria-pressed=true] { background: #293c59; color: #d9e8ff; }
+#durationTrack { position: relative; height: 42px; margin: 0 12px; }
+#durationTrack::before {
+  content: ""; position: absolute; inset: 18px 0; border-radius: 4px;
+  background: linear-gradient(to right, #5a9aff var(--start), #495364 var(--start) calc(100% - var(--end)), #f5b34c calc(100% - var(--end)));
+}
+#durationTrack input[type=range] {
+  appearance: none; background: transparent; pointer-events: none; position: absolute;
+  left: -10px; top: 3px; width: calc(100% + 20px); min-width: 0; height: 36px; margin: 0; padding: 0; border: 0;
+}
+#cueStartDuration { --handle: #5a9aff; --shape: 50%; }
+#cueEndDuration { --handle: #f5b34c; --shape: 5px; }
+#durationTrack.close-handles #cueStartDuration { transform: translateY(-10px); }
+#durationTrack.close-handles #cueEndDuration { transform: translateY(10px); }
+#durationTrack input:disabled { --handle: #687284; }
+#durationTrack input:focus-visible { outline: none; --ring: 0 0 0 2px white; }
+#durationTrack input::-webkit-slider-thumb {
+  appearance: none; box-sizing: border-box; width: 20px; height: 20px; border: 2px solid #151b25;
+  border-radius: var(--shape); background: var(--handle); box-shadow: var(--ring, none);
+  pointer-events: auto; cursor: grab; touch-action: none;
+}
+#durationTrack input::-moz-range-thumb {
+  appearance: none; box-sizing: border-box; width: 20px; height: 20px; border: 2px solid #151b25;
+  border-radius: var(--shape); background: var(--handle); box-shadow: var(--ring, none);
+  pointer-events: auto; cursor: grab; touch-action: none;
+}
 #durationLimit:empty { display: none; }
